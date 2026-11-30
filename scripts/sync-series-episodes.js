@@ -192,19 +192,29 @@ export async function syncOngoingSeriesEpisodes({ all = false } = {}) {
 
   const pool = getDbPool();
 
+  const cnCountries = `'CN', '中国', '中国大陆', '华语', 'HK', 'TW', '中国香港', '中国台湾'`;
   const query = all ? `
-    SELECT id, title, category, year, current_episode, total_episodes, is_finished, is_released, share_link_uc, share_link,
+    SELECT id, title, category, country, year, current_episode, total_episodes, is_finished, is_released, share_link_uc, share_link,
            online_play_url, source_pwd_id, uc_fid, last_episode_updated_at
     FROM resources
     WHERE (category = '电视剧' OR category = '综艺' OR category = '动漫')
-    ORDER BY year DESC, id DESC
+    ORDER BY
+      CASE WHEN country IN (${cnCountries}) THEN 0 ELSE 1 END ASC,
+      year DESC, id DESC
   ` : `
-    SELECT id, title, category, year, current_episode, total_episodes, is_finished, is_released, share_link_uc, share_link,
+    SELECT id, title, category, country, year, current_episode, total_episodes, is_finished, is_released, share_link_uc, share_link,
            online_play_url, source_pwd_id, uc_fid, last_episode_updated_at
     FROM resources
     WHERE (category = '电视剧' OR category = '综艺' OR category = '动漫')
       AND (is_finished = false OR current_episode < total_episodes OR (current_episode = 1 AND total_episodes > 1))
-    ORDER BY year DESC, id DESC
+      AND (
+        country IN (${cnCountries})
+        OR last_episode_updated_at IS NULL
+        OR last_episode_updated_at < NOW() - INTERVAL '3 days'
+      )
+    ORDER BY
+      CASE WHEN country IN (${cnCountries}) THEN 0 ELSE 1 END ASC,
+      year DESC, id DESC
   `;
 
   const res = await pool.query(query);

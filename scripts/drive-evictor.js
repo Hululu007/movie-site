@@ -1,0 +1,228 @@
+import crypto from 'crypto';
+import { getDbPool } from '../src/lib/db.js';
+import {
+  checkDriveCapacity,
+  listDriveMovieSiteFiles,
+  driveFetch,
+  deleteDriveFiles,
+  deleteDriveShares
+} from './drive-client.js';
+
+const CN_COUNTRIES = new Set(['CN', '中国', '中国大陆', '华语', 'HK', 'TW', '中国香港', '中国台湾']);
+
+async function sendEvictionReport({ beforeFreeGb, afterFreeGb, totalTb, evictedList }) {
+  const webhookUrl = process.env.DINGTALK_WEBHOOK || 'https://oapi.dingtalk.com/robot/send?access_token=b4b05e7b29bfcd9d649c48a3669a201817e5069255bfd2d30cf14b28747ebe4d';
+  const secret = process.env.DINGTALK_SECRET || 'SECc1a492c159ef4fcd7a81cb81e505f8534fe0ed817a90467be300c6808cef4b10';
+  if (!webhookUrl || !secret) return;
+
+  try {
+    const timestamp = Date.now();
+    const stringToSign = `${timestamp}\n${secret}`;
+    const hmac = crypto.createHmac('sha256', secret);
+    hmac.update(stringToSign);
+    const sign = encodeURIComponent(hmac.digest('base64'));
+    const finalUrl = `${webhookUrl}&timestamp=${timestamp}&sign=${sign}`;
+
+    const lines = evictedList.map((e, idx) =>
+      `${idx + 1}. 《${e.title}》 (${e.country || '未知'}, ${e.sizeGb} GB) - ${e.fallbackDesc}`
+    ).join('\n');
+
+    const text = `### 🧹 夸克网盘空间自动腾挪报告\n---\n- ⚠️ **触发原因**：剩余空间不足 (${beforeFreeGb} GB < 30 GB)\n- 🗑️ **本轮淘汰**：${evictedList.length} 部零点击冷门/海外大体积资源\n- 📦 **清理后剩余**：<font color="#008000">**${afterFreeGb} GB**</font> / ${totalTb} TB\n\n**清理明细**：\n${lines}`;
+
+    await fetch(finalUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        msgtype: 'markdown',
+        markdown: { title: `🧹 夸克自动释放空间 (${afterFreeGb} GB)`, text }
+      })
+    });
+  } catch (err) {
+    console.warn('⚠️ 发送夸克淘汰钉钉通知失败:', err.message);
+  }
+}
+
+/**
+ * 夸克网盘满盘自动冷门淘汰（只看 movie-site 目录）
+ * - 当 freeGb < triggerBelowGb (默认 30GB) 时触发
+ * - 按“有替代播放源 > 非中国剧集 > 零点击 > 体积大”淘汰，直到 freeGb >= targetFreeGb (默认 150GB)
+ */
+export async function evictColdQuarkResources({
+  triggerBelowGb = 30,
+  targetFreeGb = 150,
+  maxEvictPerRun = 10
+} = {}) {
+  console.log('===============================================================');
+  console.log('🧹【夸克网盘冷门空间巡检】检查是否需要自动腾挪空间...');
+  console.log('===============================================================');
+
+  const initialCap = await checkDriveCapacity('quark');
+  if (!initialCap.ok) {
+    console.warn('⚠️ 获取夸克容量失败，跳过自动淘汰:', initialCap.error);
+    return { triggered: false, evicted: 0 };
+  }
+
+  console.log(`📦 当前夸克剩余空间: ${initialCap.freeGb} GB / ${initialCap.totalTb} TB`);
+  if (initialCap.freeGb >= triggerBelowGb) {
+    console.log(`🟢 剩余空间充足 (>= ${triggerBelowGb} GB)，无需淘汰。`);
+    return { triggered: false, evicted: 0, freeGb: initialCap.freeGb };
+  }
+
+  console.log(`🚨 剩余空间 ${initialCap.freeGb} GB < ${triggerBelowGb} GB，启动冷门资源自动淘汰（目标恢复至 >= ${targetFreeGb} GB）...`);
+
+  const pool = getDbPool();
+
+  // 1. 拉取数据库有夸克链接的记录
+  const dbRes = await pool.query(`
+    SELECT id, title, category, country, year, score, views, clicks_quark, clicks_uc,
+           is_finished, share_link, share_link_uc, online_play_url, created_at, last_episode_updated_at
+    FROM resources
+    WHERE share_link IS NOT NULL AND TRIM(share_link) <> ''
+  `);
+  const dbByPwdId = new Map();
+  for (const r of dbRes.rows) {
+    const m = r.share_link.match(/\/s\/([a-zA-Z0-9]+)/);
+    if (m) dbByPwdId.set(m[1], r);
+  }
+
+  // 2. 拉取夸克个人有效分享映射到首文件 FID
+  const shareByFid = new Map();
+  let page = 1;
+  while (true) {
+    const res = await driveFetch('quark', `/share/mypage/detail?_page=${page}&_size=100`);
+    const data = await res.json();
+    const list = data.data?.list || [];
+    if (list.length === 0) break;
+    for (const s of list) {
+      const fid = s.first_file?.fid || s.first_fid;
+      if (fid) {
+        if (!shareByFid.has(fid)) shareByFid.set(fid, []);
+        shareByFid.get(fid).push(s);
+      }
+    }
+    if (list.length < 100) break;
+    page++;
+  }
+
+  // 3. 只扫描夸克 movie-site 目录
+  const files = await listDriveMovieSiteFiles('quark');
+  const now = Date.now();
+  const candidates = [];
+
+  for (const f of files) {
+    const sizeGb = parseFloat(((f.size || 0) / (1024 * 1024 * 1024)).toFixed(2));
+    if (sizeGb < 1) continue; // 太小的文件跳过，避免无意义删除
+
+    const shares = shareByFid.get(f.fid) || [];
+    let matchedDb = null;
+    let matchedShare = null;
+    for (const s of shares) {
+      const pwdId = s.pwd_id || s.share_url?.match(/\/s\/([a-zA-Z0-9]+)/)?.[1] || s.share_id;
+      if (dbByPwdId.has(pwdId)) {
+        matchedDb = dbByPwdId.get(pwdId);
+        matchedShare = s;
+        break;
+      }
+    }
+
+    // 保护规则：未匹配到 DB 的先不动；近 14 天刚入库或更新的保护；在播连载剧(2026+)保护；有夸克点击转化的保护
+    if (!matchedDb) continue;
+    const createdAgeDays = (now - new Date(matchedDb.created_at || 0).getTime()) / 86400000;
+    const updatedAgeDays = matchedDb.last_episode_updated_at
+      ? (now - new Date(matchedDb.last_episode_updated_at).getTime()) / 86400000
+      : createdAgeDays;
+    if (createdAgeDays < 14 || updatedAgeDays < 14) continue;
+    if ((matchedDb.clicks_quark || 0) > 0) continue;
+    if (matchedDb.is_finished === false && (matchedDb.year || 0) >= 2026) continue;
+
+    const hasFallback = Boolean(matchedDb.online_play_url || matchedDb.share_link_uc);
+    const isCn = CN_COUNTRIES.has(matchedDb.country);
+
+    // 冷门淘汰优先级分值（越高越优先淘汰）
+    const evictScore =
+      (hasFallback ? 10000 : 0) +
+      (!isCn ? 2000 : 0) +
+      ((matchedDb.views || 0) === 0 ? 500 : Math.max(0, 100 - (matchedDb.views || 0))) +
+      sizeGb * 10;
+
+    candidates.push({
+      fid: f.fid,
+      fileName: f.file_name,
+      sizeGb,
+      shareId: matchedShare?.share_id,
+      db: matchedDb,
+      hasFallback,
+      isCn,
+      evictScore
+    });
+  }
+
+  candidates.sort((a, b) => b.evictScore - a.evictScore);
+  console.log(`🎯 筛选出可淘汰冷门候选 ${candidates.length} 部`);
+
+  const evictedList = [];
+  let currentFreeGb = initialCap.freeGb;
+
+  for (const item of candidates) {
+    if (evictedList.length >= maxEvictPerRun) break;
+    if (currentFreeGb >= targetFreeGb) break;
+
+    const fallbackDesc = item.db.online_play_url && item.db.share_link_uc
+      ? '保留UC+M3U8'
+      : (item.db.online_play_url ? '保留M3U8' : (item.db.share_link_uc ? '保留UC' : '冷门无点击释放'));
+
+    console.log(`  🗑️ 淘汰《${item.db.title}》 (${item.db.country || '-'}, ${item.sizeGb} GB, ${fallbackDesc})...`);
+
+    const delRes = await deleteDriveFiles('quark', [item.fid]);
+    if (!delRes.ok) {
+      console.warn(`    ⚠️ 删除网盘文件失败，跳过:`, delRes.error || delRes.data?.message);
+      continue;
+    }
+
+    if (item.shareId) {
+      await deleteDriveShares('quark', [item.shareId]).catch(() => {});
+    }
+
+    await pool.query(
+      'UPDATE resources SET share_link = NULL, quark_evicted_at = NOW() WHERE id = $1',
+      [item.db.id]
+    );
+
+    evictedList.push({
+      title: item.db.title,
+      country: item.db.country,
+      sizeGb: item.sizeGb,
+      fallbackDesc
+    });
+
+    currentFreeGb = parseFloat((currentFreeGb + item.sizeGb).toFixed(2));
+    await new Promise(r => setTimeout(r, 400));
+  }
+
+  const finalCap = await checkDriveCapacity('quark');
+  const afterFreeGb = finalCap.ok ? finalCap.freeGb : currentFreeGb;
+
+  console.log(`✅ 夸克自动腾挪结束：共淘汰 ${evictedList.length} 部，当前剩余空间: ${afterFreeGb} GB`);
+
+  if (evictedList.length > 0) {
+    await sendEvictionReport({
+      beforeFreeGb: initialCap.freeGb,
+      afterFreeGb,
+      totalTb: initialCap.totalTb,
+      evictedList
+    });
+  }
+
+  return { triggered: true, evicted: evictedList.length, freeGb: afterFreeGb, evictedList };
+}
+
+if (process.argv[1]?.endsWith('drive-evictor.js')) {
+  evictColdQuarkResources().then(async () => {
+    const p = getDbPool();
+    await p.end();
+    process.exit(0);
+  }).catch(err => {
+    console.error(err);
+    process.exit(1);
+  });
+}

@@ -1,6 +1,7 @@
 import { checkDriveCookies } from './cookie-monitor.js';
 import { fetchDoubanHotSeeds } from './fetch-douban-hot.js';
 import { enrichTmdbMetadata } from './enrich-tmdb-metadata.js';
+import { evictColdQuarkResources } from './drive-evictor.js';
 import { harvestResourceData } from './harvest-resource-data.js';
 import { runOnlineStreamAudit } from './online-play-monitor.js';
 import { sendDingTalkTaskSummary } from './dingtalk-service.js';
@@ -40,13 +41,14 @@ export async function runAutomationPipeline() {
     console.warn('⚠️ TMDB 元数据补齐异常（不阻断后续流程）:', err.message);
   }
 
-  // 4. 模块三：为已具备完整元数据的影视执行靶向搜源转存与切片流挂载
+  // 4. 模块三：为已具备完整元数据的影视执行靶向搜源转存与切片流挂载（先检查夸克是否需冷门淘汰腾空间）
   console.log('\n[步骤 4/8] 启动靶向搜源与转存流水线 (模块三)...');
   let harvestStats = { processed: 0, quarkSuccess: 0, ucSuccess: 0, streamSuccess: 0 };
   if (cookieReport.isAuthExpired) {
     console.log('⚠️ 网盘凭证已失效，跳过本批次新片转存，保护现有资源与账号安全');
   } else {
     try {
+      await evictColdQuarkResources().catch(evErr => console.warn('⚠️ 夸克空间腾挪异常（不阻断主流程）:', evErr.message));
       harvestStats = await harvestResourceData(25);
     } catch (err) {
       console.warn('⚠️ 影视自动搜源转存异常:', err.message);

@@ -14,6 +14,10 @@ const DRIVE_DB_COLUMN = {
   uc: 'share_link_uc'
 };
 
+const CN_COUNTRIES_LIST = ['CN', '中国', '中国大陆', '华语', 'HK', 'TW', '中国香港', '中国台湾'];
+const CN_COUNTRY_SET = new Set(CN_COUNTRIES_LIST);
+const CN_SQL_IN = CN_COUNTRIES_LIST.map(c => `'${c}'`).join(', ');
+
 /**
  * 公共网盘补源与转存逻辑（统一处理 夸克 / UC）
  */
@@ -100,19 +104,27 @@ export async function harvestResourceData(batchSize = 25) {
     }
   }
 
-  // 2. 全库智能轮转优先：优先在播未完结剧集与近年新片，保证热播内容第一时间就绪
-  const query = `
-    SELECT id, title, category, year, score, share_link, share_link_uc, online_play_url
+  // 2. 分级智能轮转：优先中国电视剧与热门电影；海外电视剧每轮限额 4 部且带 7 天冷却期，缓慢更新
+  const overseasQuota = Math.min(4, Math.max(1, Math.floor(batchSize / 6)));
+  const primaryLimit = Math.max(1, batchSize - overseasQuota);
+
+  const primaryQuery = `
+    SELECT id, title, category, country, year, score, share_link, share_link_uc, online_play_url, quark_evicted_at
     FROM resources
     WHERE has_metadata = TRUE
       AND (is_released IS NULL OR is_released = TRUE)
       AND (
-        (share_link IS NULL AND $2 = TRUE) OR
+        category NOT IN ('电视剧', '综艺', '动漫')
+        OR country IN (${CN_SQL_IN})
+      )
+      AND (
+        (share_link IS NULL AND $2 = TRUE AND (quark_evicted_at IS NULL OR quark_evicted_at < NOW() - INTERVAL '90 days')) OR
         (share_link_uc IS NULL AND $3 = TRUE) OR
         online_play_url IS NULL
       )
     ORDER BY
-      CASE WHEN is_finished = FALSE THEN 0 ELSE 1 END ASC,
+      CASE WHEN category IN ('电视剧', '综艺') AND country IN (${CN_SQL_IN}) AND is_finished = FALSE THEN 0
+           WHEN is_finished = FALSE THEN 1 ELSE 2 END ASC,
       CASE WHEN year >= 2025 THEN 0 WHEN year >= 2024 THEN 1 ELSE 2 END ASC,
       CASE WHEN last_harvest_at IS NULL THEN 0 ELSE 1 END ASC,
       last_harvest_at ASC NULLS FIRST,
@@ -120,8 +132,32 @@ export async function harvestResourceData(batchSize = 25) {
       score DESC NULLS LAST
     LIMIT $1
   `;
-  const res = await pool.query(query, [batchSize, transferSettings.quark, transferSettings.uc]);
-  const candidates = res.rows;
+
+  const overseasQuery = `
+    SELECT id, title, category, country, year, score, share_link, share_link_uc, online_play_url, quark_evicted_at
+    FROM resources
+    WHERE has_metadata = TRUE
+      AND (is_released IS NULL OR is_released = TRUE)
+      AND category IN ('电视剧', '综艺', '动漫')
+      AND (country IS NULL OR country NOT IN (${CN_SQL_IN}))
+      AND (last_harvest_at IS NULL OR last_harvest_at < NOW() - INTERVAL '7 days')
+      AND (
+        (share_link IS NULL AND $2 = TRUE AND year >= 2025 AND COALESCE(score, 0) >= 8.0 AND (quark_evicted_at IS NULL OR quark_evicted_at < NOW() - INTERVAL '90 days')) OR
+        (share_link_uc IS NULL AND $3 = TRUE AND year >= 2025 AND COALESCE(score, 0) >= 8.0) OR
+        online_play_url IS NULL
+      )
+    ORDER BY
+      CASE WHEN year >= 2026 THEN 0 WHEN year >= 2025 THEN 1 ELSE 2 END ASC,
+      score DESC NULLS LAST,
+      last_harvest_at ASC NULLS FIRST
+    LIMIT $1
+  `;
+
+  const [primaryRes, overseasRes] = await Promise.all([
+    pool.query(primaryQuery, [primaryLimit, transferSettings.quark, transferSettings.uc]),
+    pool.query(overseasQuery, [overseasQuota, transferSettings.quark, transferSettings.uc])
+  ]);
+  const candidates = [...primaryRes.rows, ...overseasRes.rows];
 
   if (candidates.length === 0) {
     console.log('🎉 当前片库中所有影视均已拥有完整网盘转存与在线播放源，无需补充！');
@@ -146,8 +182,13 @@ export async function harvestResourceData(batchSize = 25) {
     console.log(`\n---------------------------------------------------------------`);
     console.log(`🎬 [${i + 1}/${candidates.length}] 正在为《${m.title}》(${m.year}) 搜源与补齐数据...`);
 
+    const isSeriesLike = m.category === '电视剧' || m.category === '综艺' || m.category === '动漫';
+    const isCnSeries = !isSeriesLike || CN_COUNTRY_SET.has(m.country);
+    const allowOverseasPan = !isCnSeries ? ((m.year || 0) >= 2025 && Number(m.score || 0) >= 8.0) : true;
+    const isRecentlyEvictedQuark = m.quark_evicted_at && (Date.now() - new Date(m.quark_evicted_at).getTime()) < 90 * 86400000;
+
     // 1. 补齐 夸克网盘 转存链接
-    if (!m.share_link) {
+    if (!m.share_link && allowOverseasPan && !isRecentlyEvictedQuark) {
       didUpdateQuark = await harvestDriveForMovie(pool, m, 'quark', {
         isEnabled: transferSettings.quark,
         isCapacityFull: capacityFullMap.quark
@@ -156,7 +197,7 @@ export async function harvestResourceData(batchSize = 25) {
     }
 
     // 2. 补齐 UC 网盘 转存链接
-    if (!m.share_link_uc) {
+    if (!m.share_link_uc && allowOverseasPan) {
       didUpdateUc = await harvestDriveForMovie(pool, m, 'uc', {
         isEnabled: transferSettings.uc,
         isCapacityFull: capacityFullMap.uc
