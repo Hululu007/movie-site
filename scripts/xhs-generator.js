@@ -1,7 +1,7 @@
 import puppeteer from 'puppeteer-core';
 import fs from 'fs';
 import path from 'path';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import { getDbPool } from '../src/lib/db.js';
 
 const CHROME_PATH = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -371,65 +371,54 @@ export function generateXhsCopy(movie) {
     return template.replace('%s', cleanName).slice(0, 20);
   };
 
-  // 1. 基础爆款模板池 (覆盖：强力安利型、震撼反思型、后劲十足型、零差评口碑型、情绪钩子型)
-  // 严格规则：仅含一个 %s，overhead (去 %s 后的 length) 必须 <= 12，给片名预留至少 8 字
-  const baseTemplates = [
-    // [强力安利型]
-    '反复刷3遍❗️《%s》真封神',
-    '求你们去看《%s》❗️太顶了',
-    '私心吹爆❗️最爱《%s》',
-    '想推给所有人❗️《%s》封神',
-
-    // [震撼反思与生理共鸣型]
-    '根本走不出来❗️《%s》看哭',
-    '后劲太大了❗️《%s》失眠',
-    '看完彻底沦陷❗️《%s》太绝',
-    '生理性喜欢❗️《%s》太震撼',
-
-    // [零差评口碑与高分型]
-    '公认零差评❗️《%s》太好看',
-    '评分9+神作❗️《%s》封神',
-    '低调却封神❗️《%s》后劲大',
-    '高分神作❗️《%s》片荒必看',
-
-    // [极致反差与情绪钩子型]
-    '第一秒就沦陷❗️《%s》太疯',
-    '太敢拍了❗️《%s》后劲极大',
-    '年度黑马巨作❗️《%s》封神',
-    '答应我一定要看《%s》❗️'
-  ];
-
   const category = movie.category || '电影';
-  if (category === '动漫') {
-    baseTemplates.push(
-      '讨论度低却封神❗️《%s》',
-      '治愈天花板🌸《%s》太绝',
-      '此生必看神番❗️《%s》对味',
-      '9分神漫❗️《%s》后劲贼大',
-      '每一集都封神❗️《%s》太顶',
-      '画风太对味了❗️《%s》封神'
-    );
-  } else if (category === '电视剧') {
-    baseTemplates.push(
-      '第一集就杀疯❗️《%s》太顶',
-      '播了播了❗️《%s》太敢拍',
-      '熬夜狂刷❗️《%s》停不下',
-      '年度高分好剧❗️《%s》真香',
-      '连刷全集❗️《%s》后劲太足',
-      '太敢拍了❗️《%s》直接封神'
-    );
+  const isSeriesLike = category === '电视剧' || category === '动漫' || category === '综艺';
+  const isOngoing = isSeriesLike && movie.is_finished === false;
+  const curEp = movie.current_episode || 1;
+  const totalEp = movie.total_episodes || null;
+
+  // 1. 兜底模板池（区分连载中与已完结，去掉生硬重复的❗️《片名》）
+  let baseTemplates = [];
+  if (isOngoing) {
+    baseTemplates = [
+      `追到第${curEp}集太上头，根本等不及更新`,
+      `熬夜追更中！最新第${curEp}集直接高能`,
+      `谁懂啊，正在追的这部${category}后劲太大`,
+      `每天都在等它更新，第${curEp}集看哭了`,
+      `近期最上头的一部在播新剧，别错过`,
+      `才更到第${curEp}集就口碑炸裂，太敢拍`
+    ];
   } else {
-    baseTemplates.push(
-      '8分神作❗️《%s》残忍震撼',
-      '年度必看大片❗️《%s》太绝',
-      '每帧都是壁纸❗️《%s》封神',
-      '反转又反转❗️《%s》猜不到',
-      '看完直接跪了❗️《%s》封神',
-      '影院欠张票❗️《%s》太敢拍'
-    );
+    baseTemplates = [
+      '后劲大到走不出来，熬夜刷完直接失眠',
+      '为什么没人早点推给我，看完彻底沦陷',
+      '评分这么高不是没道理，每帧都舍不得快进',
+      '最近挖到的宝藏片，情绪直接拉满',
+      '第一秒就被抓住了，太敢拍了吧',
+      '周末片荒必刷，看完心里堵堵的又很爽'
+    ];
+    if (category === '动漫') {
+      baseTemplates.push(
+        '画风治愈到每一帧都能当壁纸，太绝了',
+        '讨论度不高却封神的一部番，对味',
+        '一口气刷完太解压了，二次元浓度拉满'
+      );
+    } else if (category === '电视剧') {
+      baseTemplates.push(
+        '第一集就高能不断，一口气刷完全集真香',
+        '全员智商在线，这剧简直停不下来',
+        '已完结放心冲！一口气连刷完太爽了'
+      );
+    } else {
+      baseTemplates.push(
+        '反转再反转完全猜不到结局，太震撼',
+        '光影氛围感拉满，院线级视听体验',
+        '年度黑马之作，看完久久回不过神'
+      );
+    }
   }
 
-  const titles = baseTemplates.map(tpl => formatSafeTitle(tpl, title));
+  const titles = baseTemplates.map(t => t.slice(0, 20));
   const selectedTitle = titles[Math.floor(Math.random() * titles.length)];
 
   // 智能匹配分类专属官方热门话题（严禁使用“4K原盘”、“私信”等受限风控词）
@@ -453,19 +442,31 @@ export function generateXhsCopy(movie) {
   let vibeReview = '';
   let viewGuide = '';
   if (category === '动漫') {
-    vibeReview = '🌸 画风每一帧都能直接截图当壁纸！剧情既有直击心灵的治愈温柔，又有令人拍案叫绝的高燃反转。看完内心久久不能平静，真的是后劲极大的一部神仙番！';
-    viewGuide = '拉上窗帘、佩戴耳机，在安静的夜晚静静感受属于次元世界的纯粹与浪漫～';
-  } else if (category === '电视剧') {
-    vibeReview = '🔥 节奏紧凑完全无尿点，全员演技与智商双在线！从第一集就直接杀疯，剧情高能反转不断，根本停不下来，不知不觉就刷到停不下来！';
-    viewGuide = '周末追剧沉浸感拉满！备好快乐水与零食，一口气连刷全集最过瘾～';
+    vibeReview = isOngoing
+      ? `🌸 画风每一帧都能直接截图当壁纸！目前刚更新到第 ${curEp} 集，剧情既有治愈温柔又有高燃反转，每周蹲更新都心痒痒的！`
+      : '🌸 画风每一帧都能直接截图当壁纸！剧情既有直击心灵的治愈温柔，又有令人拍案叫绝的高燃反转。看完内心久久不能平静，真的是后劲极大的一部神仙番！';
+    viewGuide = isOngoing
+      ? `目前连载追更中（已更至第 ${curEp} 集${totalEp ? `/共 ${totalEp} 集` : ''}），拉上窗帘戴上耳机追更，沉浸感直接拉满～`
+      : '拉上窗帘、佩戴耳机，在安静的夜晚静静感受属于次元世界的纯粹与浪漫～';
+  } else if (category === '电视剧' || category === '综艺') {
+    vibeReview = isOngoing
+      ? `🔥 正在追更的宝藏作品！目前更新到第 ${curEp} 集，节奏紧凑完全无尿点，剧情高能反转不断，看一集就想催更下一集！`
+      : '🔥 节奏紧凑完全无尿点，全员演技与智商双在线！从第一集就直接杀疯，剧情高能反转不断，不知不觉一口气就刷完了！';
+    viewGuide = isOngoing
+      ? `正在热播追更中（更新至第 ${curEp} 集${totalEp ? `/全 ${totalEp} 集` : ''}），晚上窝在被窝里追最新一集太惬意了～`
+      : '全集已完结可以放心开冲！周末备好快乐水与零食，一口气连刷完最过瘾～';
   } else {
     vibeReview = '🎞️ 视听质感与镜头语言登峰造极，光影美学直接拉满！全程让人屏住呼吸，后劲大到看完几天都走不出来，是真正值得反复咀嚼的影史佳作。';
     viewGuide = '强烈建议关掉房间灯光，调高音量沉浸式观看，感受细节与情绪交织的视听震撼！';
   }
 
+  const statusLine = isSeriesLike
+    ? (isOngoing ? ` · 连载追更中（更新至第 ${curEp} 集${totalEp ? `/全 ${totalEp} 集` : ''}）` : ` · 已完结（全 ${totalEp || curEp} 集）`)
+    : '';
+
   // 正文文案：排版呼吸感强，Emoji 丰富，纯净影视探讨与互动设问（严禁违规词，高转化留评设计）
   const body = `
-🎬【片名】《${title}》${year ? ` (${year})` : ''}
+🎬【片名】《${title}》${year ? ` (${year})` : ''}${statusLine}
 ⭐【评分】豆瓣 ${score} 分 · 高口碑神作
 🏷️【类型】${genres.slice(0, 3).join(' / ')}
 👥【主演】${actors}
@@ -493,6 +494,64 @@ ${formattedTopics}
 `.trim();
 
   return { titles, selectedTitle, body, topics };
+}
+
+/**
+ * 3.5 调用本地 agy 按影视内容（剧情/连载状态/看点）动态生成自然真人感标题
+ * 失败或超时自动安全降级为 generateXhsCopy 的兜底标题
+ */
+export async function generateXhsCopySmart(movie) {
+  const base = generateXhsCopy(movie);
+  const category = movie.category || '电影';
+  const isSeriesLike = category === '电视剧' || category === '动漫' || category === '综艺';
+  const isOngoing = isSeriesLike && movie.is_finished === false;
+  const curEp = movie.current_episode || 1;
+  const statusText = isSeriesLike
+    ? (isOngoing ? `连载中（目前更新至第${curEp}集，切勿写“全集/完结/刷完”）` : '已完结')
+    : '电影（已上映）';
+  const introText = (movie.intro || '').replace(/\s+/g, ' ').trim().slice(0, 260) || '暂无简介';
+
+  const prompt = [
+    '你是一个真实的小红书影视博主，请根据下面这部作品的真实内容，写1个自然、口语化、有追剧/看片共鸣感的小红书标题。',
+    `片名：${movie.title}`,
+    `分类：${category} | 状态：${statusText} | 评分：${movie.score || '8.0'}`,
+    `剧情简介：${introText}`,
+    '硬性要求：',
+    '1. 严格控制在 10~19 个汉字以内（绝对不能超过 20 字）。',
+    '2. 不要生硬地直接套“❗️《片名》”模板，优先结合剧情看点、人物冲突、反转悬念或追更情绪来起标题（可以不带片名，或自然融入）。',
+    '3. 如果是“连载中”，绝对不能出现“全集、刷完、已完结”等字眼，可以自然体现“追更、刚更、等不及”。',
+    '4. 严禁出现“私信、链接、资源、网盘、4K原盘”等违规词。',
+    '5. 只输出最终标题这一行纯文本，不要加引号、序号或任何解释。'
+  ].join('\n');
+
+  try {
+    const res = spawnSync('agy.exe', ['-p', prompt], {
+      encoding: 'utf-8',
+      timeout: 45000,
+      shell: false
+    });
+    if (res.status === 0 && res.stdout) {
+      const candidate = res.stdout
+        .split('\n')
+        .map(l => l.trim())
+        .filter(Boolean)
+        .pop()
+        ?.replace(/^["'《「]|["'》」]$/g, '')
+        .replace(/^(标题[:：]\s*)/i, '')
+        .trim();
+
+      if (candidate && candidate.length >= 6 && candidate.length <= 20 && !/(私信|网盘|资源|链接|4K原盘)/i.test(candidate)) {
+        if (!(isOngoing && /(全集|刷完|已完结)/.test(candidate))) {
+          console.log(`  ✨ agy 内容生成标题: "${candidate}" (${candidate.length}字)`);
+          return { ...base, selectedTitle: candidate };
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('  ⚠️ agy 标题生成降级使用本地模板:', err.message);
+  }
+
+  return base;
 }
 
 /**

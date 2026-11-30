@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { getDbPool } from '../src/lib/db.js';
-import { renderXhsCover, generateXhsCopy } from './xhs-generator.js';
+import { renderXhsCover, generateXhsCopySmart } from './xhs-generator.js';
 import { publishToXiaohongshu } from './xhs-auto-publisher.js';
 
 const HISTORY_FILE = path.resolve('xhs_history.json');
@@ -300,9 +300,9 @@ export async function runBatchHourlyTask({
         console.log('  🖼️ 生成 3:4 (1080x1440) 高清视觉海报...');
         const imagePath = await renderXhsCover(movie, true);
 
-        // 2. 生成标题和正文（每次随机选取不同风格的高点击爆款标题）
-        console.log('  ✍️ 匹配算法标题与安全防封文案...');
-        const { titles, selectedTitle, body, topics } = generateXhsCopy(movie);
+        // 2. 生成标题和正文（优先调用 agy 按剧情内容与连载状态动态起标题）
+        console.log('  ✍️ 按内容生成自然标题与安全文案...');
+        const { titles, selectedTitle, body, topics } = await generateXhsCopySmart(movie);
         const postTitle = selectedTitle || titles[Math.floor(Math.random() * titles.length)];
 
         // 3. 调起自动化发布
