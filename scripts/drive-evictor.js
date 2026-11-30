@@ -110,9 +110,6 @@ export async function evictColdQuarkResources({
   const candidates = [];
 
   for (const f of files) {
-    const sizeGb = parseFloat(((f.size || 0) / (1024 * 1024 * 1024)).toFixed(2));
-    if (sizeGb < 1) continue; // 太小的文件跳过，避免无意义删除
-
     const shares = shareByFid.get(f.fid) || [];
     let matchedDb = null;
     let matchedShare = null;
@@ -137,18 +134,21 @@ export async function evictColdQuarkResources({
 
     const hasFallback = Boolean(matchedDb.online_play_url || matchedDb.share_link_uc);
     const isCn = CN_COUNTRIES.has(matchedDb.country);
+    const estItems = Math.max(1, f.include_items || 1);
 
     // 冷门淘汰优先级分值（越高越优先淘汰）
     const evictScore =
       (hasFallback ? 10000 : 0) +
       (!isCn ? 2000 : 0) +
       ((matchedDb.views || 0) === 0 ? 500 : Math.max(0, 100 - (matchedDb.views || 0))) +
-      sizeGb * 10;
+      estItems * 20;
 
     candidates.push({
       fid: f.fid,
       fileName: f.file_name,
-      sizeGb,
+      isDir: !!f.dir,
+      baseSizeBytes: f.size || 0,
+      sizeGb: 0,
       shareId: matchedShare?.share_id,
       db: matchedDb,
       hasFallback,
@@ -157,15 +157,41 @@ export async function evictColdQuarkResources({
     });
   }
 
+  // 对最冷门的前 30 个候选快速测算真实占用体积（避免夸克目录 size=0 导致估算失真）
   candidates.sort((a, b) => b.evictScore - a.evictScore);
-  console.log(`🎯 筛选出可淘汰冷门候选 ${candidates.length} 部`);
+  const topCandidates = candidates.slice(0, 30);
+
+  async function measureDirBytes(fid, depth = 0) {
+    if (depth > 2) return 0;
+    const res = await driveFetch('quark', `/file/sort?pdir_fid=${fid}&_page=1&_size=100`);
+    const data = await res.json().catch(() => null);
+    let bytes = 0;
+    for (const sub of data?.data?.list || []) {
+      if (sub.dir) {
+        bytes += await measureDirBytes(sub.fid, depth + 1);
+      } else {
+        bytes += Number(sub.size || 0);
+      }
+    }
+    return bytes;
+  }
+
+  for (const item of topCandidates) {
+    const bytes = item.isDir ? await measureDirBytes(item.fid, 0) : item.baseSizeBytes;
+    item.sizeGb = parseFloat((bytes / (1024 * 1024 * 1024)).toFixed(2));
+    item.evictScore += item.sizeGb * 15;
+  }
+
+  topCandidates.sort((a, b) => b.evictScore - a.evictScore);
+  console.log(`🎯 筛选出可淘汰冷门候选 ${candidates.length} 部（已测算前 ${topCandidates.length} 部真实体积）`);
 
   const evictedList = [];
   let currentFreeGb = initialCap.freeGb;
 
-  for (const item of candidates) {
+  for (const item of topCandidates) {
     if (evictedList.length >= maxEvictPerRun) break;
     if (currentFreeGb >= targetFreeGb) break;
+    if (item.sizeGb < 0.5) continue;
 
     const fallbackDesc = item.db.online_play_url && item.db.share_link_uc
       ? '保留UC+M3U8'
