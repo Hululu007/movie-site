@@ -175,9 +175,14 @@ function normalizeMatchText(str) {
   return (str || '').replace(/[\s《》【】\[\]()（）:：\-—·.,!?，。！？]/g, '').toLowerCase();
 }
 
+function isNonVideoTitle(title, queryTitle = '') {
+  const m = (title || '').match(NON_VIDEO_SHARE_REGEX);
+  return Boolean(m && !queryTitle.includes(m[0]));
+}
+
 function rankSearchShares(list, rawTitle, year) {
   const normQuery = normalizeMatchText(rawTitle);
-  const filtered = list.filter(item => !NON_VIDEO_SHARE_REGEX.test(item.title || ''));
+  const filtered = list.filter(item => !isNonVideoTitle(item.title, rawTitle));
   return filtered
     .map((item, idx) => {
       const title = (item.title || '').trim();
@@ -276,7 +281,7 @@ async function hasVideoInShareTree(driveType, pwdId, stoken, entries, depth = 0)
   if (entries.some(isVideoEntry)) return true;
   if (depth >= 2) return false;
 
-  const dirs = entries.filter(f => isDirEntry(f) && !NON_VIDEO_SHARE_REGEX.test(f.file_name || ''));
+  const dirs = entries.filter(isDirEntry);
   for (const dir of dirs.slice(0, 5)) {
     const res = await driveFetch(
       driveType,
@@ -308,9 +313,6 @@ export async function inspectDriveShare(driveType, pwdId) {
       return { pass: false, reason: `链接失效或无stoken (${tData.message || 'error'})` };
     }
     const stoken = tData.data.stoken;
-    if (NON_VIDEO_SHARE_REGEX.test(tData.data.title || '')) {
-      return { pass: false, reason: '非影视资源标题(电子书/短剧/教程等)' };
-    }
 
     const detailRes = await driveFetch(
       driveType,
