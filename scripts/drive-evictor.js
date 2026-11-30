@@ -125,13 +125,13 @@ export async function evictColdQuarkResources({
       }
     }
 
-    // 保护规则：未匹配到 DB 的先不动；近 14 天刚入库或更新的保护；在播连载剧(2026+)保护；有夸克点击转化的保护
+    // 保护规则：未匹配到 DB 的先不动；近 3 天刚入库或更新的保护；在播连载剧(2026+)保护；有夸克点击转化的保护
     if (!matchedDb) continue;
     const createdAgeDays = (now - new Date(matchedDb.created_at || 0).getTime()) / 86400000;
     const updatedAgeDays = matchedDb.last_episode_updated_at
       ? (now - new Date(matchedDb.last_episode_updated_at).getTime()) / 86400000
       : createdAgeDays;
-    if (createdAgeDays < 14 || updatedAgeDays < 14) continue;
+    if (createdAgeDays < 3 || updatedAgeDays < 3) continue;
     if ((matchedDb.clicks_quark || 0) > 0) continue;
     if (matchedDb.is_finished === false && (matchedDb.year || 0) >= 2026) continue;
 
