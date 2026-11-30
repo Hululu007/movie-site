@@ -189,6 +189,41 @@ export async function publishToXiaohongshu({
         console.log(`🎉 笔记已成功提交发布！(触发器: ${triggered}) 等待 6 秒确认响应...`);
         await new Promise(r => setTimeout(r, 6000));
         console.log('✓ 发布响应确认完毕，当前页面:', page.url());
+
+        // 访问前台个人主页抓取最新发布的笔记 ID 与带 xsec_token 的直达链接
+        let noteId = null;
+        let noteUrl = null;
+        try {
+          await page.goto('https://www.xiaohongshu.com/user/profile/67a0997c000000000a03d69e', {
+            waitUntil: 'networkidle2',
+            timeout: 25000
+          });
+          await new Promise(r => setTimeout(r, 3000));
+          const found = await page.evaluate((targetTitle) => {
+            const cards = Array.from(document.querySelectorAll('.note-item, section'));
+            for (const c of cards) {
+              const firstLine = (c.innerText || '').split('\n')[0].trim();
+              const a = c.querySelector('a[href*="/explore/"], a[href*="/discovery/item/"], a.cover');
+              const href = a ? a.getAttribute('href') : '';
+              if (href && (firstLine === targetTitle || firstLine.includes(targetTitle.slice(0, 8)))) {
+                return href;
+              }
+            }
+            const firstLink = document.querySelector('.note-item a[href*="/explore/"], .note-item a.cover');
+            return firstLink ? firstLink.getAttribute('href') : null;
+          }, title);
+
+          if (found) {
+            noteUrl = found.startsWith('http') ? found : `https://www.xiaohongshu.com${found}`;
+            const idMatch = noteUrl.match(/\/(?:explore|item)\/([a-zA-Z0-9]+)/);
+            noteId = idMatch ? idMatch[1] : null;
+            console.log(`📌 已捕获笔记 ID: ${noteId || '未知'} | URL: ${noteUrl}`);
+          }
+        } catch (captureErr) {
+          console.warn('⚠️ 捕获新发笔记 ID 失败（不影响发布）:', captureErr.message);
+        }
+
+        return { success: true, noteId, noteUrl };
       } else {
         console.warn('⚠️ 未定位到发布触发器，保持页面打开以供确认...');
       }
@@ -198,6 +233,7 @@ export async function publishToXiaohongshu({
       console.log('👀 浏览器窗口保持打开，您可以进行最后的微调或直接在窗口中点击【发布】。');
       console.log('===============================================================\n');
     }
+    return { success: false, noteId: null, noteUrl: null };
   } finally {
     if (autoSubmit || silent) {
       await browser.close().catch(() => {});

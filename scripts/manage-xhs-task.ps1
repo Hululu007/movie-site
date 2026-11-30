@@ -11,12 +11,12 @@ $ReplyVbsPath = "C:\Users\dy776\.gemini\antigravity\scratch\movie-site\scripts\r
 
 switch ($Action) {
     "install" {
-        Write-Host "📦 注册小红书每小时定时发布计划任务..." -ForegroundColor Green
-        schtasks /Create /TN $TaskName /TR "wscript.exe $VbsPath" /SC HOURLY /MO 1 /F
+        Write-Host "📦 注册小红书每 2 小时随机延迟发布计划任务..." -ForegroundColor Green
+        schtasks /Create /TN $TaskName /TR "wscript.exe $VbsPath" /SC HOURLY /MO 2 /F
     }
     "install-reply" {
-        Write-Host "📦 注册小红书评论区扣1私信回复机器人任务 (每 20 分钟轮询一次)..." -ForegroundColor Green
-        schtasks /Create /TN $ReplyTaskName /TR "wscript.exe $ReplyVbsPath" /SC MINUTE /MO 20 /F
+        Write-Host "📦 注册小红书评论区与私信机器人任务 (每 2 小时 + 随机时间块，0~9点静默)..." -ForegroundColor Green
+        schtasks /Create /TN $ReplyTaskName /TR "wscript.exe $ReplyVbsPath" /SC HOURLY /MO 2 /F
     }
     "status" {
         Write-Host "🔍 查询小红书每小时定时发布任务状态..." -ForegroundColor Cyan

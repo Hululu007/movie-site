@@ -43,17 +43,42 @@ export async function crawlTrendingXhsNotes() {
           const titleEl = item.querySelector('.title, .footer .title, a.title');
           const authorEl = item.querySelector('.author, .name');
           const likesEl = item.querySelector('.like-wrapper, .count');
+          const linkEl = item.querySelector('a[href*="/explore/"], a[href*="/discovery/item/"], a.cover');
+          const href = linkEl ? linkEl.getAttribute('href') : '';
           return {
             searchTag: keyword,
             title: titleEl?.innerText?.trim() || '',
             author: authorEl?.innerText?.trim()?.replace(/\n/g, ' ') || '',
-            likes: likesEl?.innerText?.trim() || '高赞'
+            likes: likesEl?.innerText?.trim() || '高赞',
+            noteUrl: href ? (href.startsWith('http') ? href : `https://www.xiaohongshu.com${href}`) : '',
+            authorReplies: []
           };
         }).filter(x => x.title && x.title.length > 4);
       }, kw);
 
       trendingNotes.push(...notes);
       await new Promise(r => setTimeout(r, 1500));
+    }
+
+    // 抽样点开前 5 篇带链接的同类爆款笔记，抓取作者在评论区的首评与引流回复话术
+    const sampleToInspect = trendingNotes.filter(n => n.noteUrl).slice(0, 5);
+    if (sampleToInspect.length > 0) {
+      console.log(`  💬 正在抽样分析 ${sampleToInspect.length} 篇同类爆款帖子的评论区作者回复与引流策略...`);
+      for (const n of sampleToInspect) {
+        try {
+          await page.goto(n.noteUrl, { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
+          await new Promise(r => setTimeout(r, 2500));
+          const replies = await page.evaluate(() => {
+            const comments = Array.from(document.querySelectorAll('.comment-item, .parent-comment, [class*="comment-item"]'));
+            return comments
+              .map(c => (c.innerText || '').trim())
+              .filter(t => t.includes('作者'))
+              .slice(0, 4)
+              .map(t => t.replace(/\s+/g, ' ').slice(0, 120));
+          });
+          n.authorReplies = replies;
+        } catch {}
+      }
     }
   } catch (err) {
     console.warn('⚠️ 抓取小红书爆款时发生局部异常:', err.message);
@@ -87,6 +112,10 @@ export async function optimizeWithAgy(trendingNotes) {
 
   // 2. 构建输入 Prompt
   const sampleList = trendingNotes.slice(0, 25).map((n, i) => `${i + 1}. [${n.likes}赞] ${n.title} (领域: ${n.searchTag})`).join('\n');
+  const replySamples = trendingNotes
+    .filter(n => Array.isArray(n.authorReplies) && n.authorReplies.length > 0)
+    .map((n, i) => `【样本${i + 1}】《${n.title}》评论区作者回复:\n${n.authorReplies.map(r => `  - ${r}`).join('\n')}`)
+    .join('\n\n');
 
   const agyPrompt = `
 请作为小红书千万级爆款文案专家与高阶 Node.js 架构师，执行以下代码重构任务：
@@ -94,9 +123,13 @@ export async function optimizeWithAgy(trendingNotes) {
 【今日真实抓取的小红书热门影视爆款标题样本】：
 ${sampleList}
 
+【同类爆款评论区作者回复与引流策略样本】：
+${replySamples || '（本轮暂未抓取到作者回复样本，请按最新自然口语暗语策略优化）'}
+
 【任务目标】：
-请分析上述爆款标题的心理共鸣点（例如悬念感、反差感、情绪放大、数字与强符号/Emoji 搭配、社交货币等）。
-然后，直接使用你的编辑工具，修改项目文件：\`${GENERATOR_FILE.replace(/\\/g, '/')}\`：
+请分析上述爆款标题的心理共鸣点（例如悬念感、反差感、情绪放大、数字与强符号/Emoji 搭配、社交货币等），以及同类博主在评论区是如何通过自然口语、谐音/暗语实现安全引流而不被封号的。
+然后，直接使用你的编辑工具，修改以下项目文件：
+一、修改 \`${GENERATOR_FILE.replace(/\\/g, '/')}\`：
 1. 更新 \`generateXhsCopy\` 函数内的 \`baseTemplates\` 爆款标题模板池（提供至少 12~16 款不同风格，如震撼反思型、强力安利型、后劲十足型、零差评口碑型）。
 2. 更新分类拓展模板（\`category === '动漫'\`、\`category === '电视剧'\`、其他电影类），引入符合当季流行语境的爆款句式。
 3. 严格规则：
@@ -109,8 +142,11 @@ ${sampleList}
    - 严禁出现“私信我”、“4K原盘”等任何小红书违规受限词。
 5. 必须保持原有所有函数名称及导出完全不变：\`getMovieData\`, \`fetchPosterBuffer\`, \`renderXhsCover\`, \`generateXhsCopy\`。不要破坏海报渲染逻辑。
 
-请立即修改 ${GENERATOR_FILE.replace(/\\/g, '/')} 文件。
-`.trim();
+二、同步优化评论区首评与互动回复话术（严禁用“私信/直达码/片源/链接”等硬敏感词，使用“主y/sx/小窗口/滴滴/留言1”等轻度自然暗语）：
+1. 更新 \`scripts/xhs-comment-seeder.js\` 中的 \`FIRST_COMMENTS\` 阵列表达；
+2. 更新 \`scripts/xhs-auto-replier.js\` 中的 \`COMMENT_REPLIES\` 阵列表达（保留至少 8 条自然差异化的回复）。
+
+请立即修改上述文件。`.trim();
 
   // 3. 调用本地 agy CLI
   console.log('  ⚡ 正在调用本地 agy 执行分析与代码更新...');

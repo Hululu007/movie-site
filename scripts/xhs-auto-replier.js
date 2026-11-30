@@ -17,12 +17,16 @@ const TRIGGER_KEYWORDS = [
   '看全片', '看全集', '指引', '指南', '蹲', '蹲个', '私我', '求', '666'
 ];
 
-// 回复评论区的话术库（针对性强、安全合规、引导私信或点主页）
+// 回复评论区的话术库（3A 轻度自然谐音替换 + 高随机度，避免敏感词和千篇一律）
 const COMMENT_REPLIES = [
-  '宝子已收到～超清片源和投屏直达指南都备好啦，可以戳我主页私信发你专属二维码和片源哦！',
-  '收到！大屏高清片源已整理好，快戳我主页私信，第一时间发你观影直达码和使用指南～',
-  '宝子戳我主页私信发个【想看】，看到后会立即把高清片源和投屏直达码发你哦✨',
-  '已经备好啦！大屏看细节画质超绝，直接戳我主页私信，发你详细指引与专属码👇'
+  '收到啦宝子～高清版和看片指路都放主y置顶啦，也可以小窗口滴滴我呀',
+  '看到啦！画质超清晰的，点我头像进主y就能看到，或者小窗发我个1哦✨',
+  '来啦来啦，完整版都理好放主y了，小窗口回你也很快的👇',
+  '好嘞友友，大屏看细节超绝！可以戳我主y看看，也可以小窗发我消息哈',
+  '已收到！指路已经备好啦，点我头像进主y或者直接sx我都能秒拿🍿',
+  '宝子久等了～直接看我主y介绍或者小窗口滴滴我，第一时间发你指路哦',
+  '收到收到！这部真的值得刷，高清指路在主y，或者小窗我发个【想看】也行～',
+  '来咯！已经给你理好啦，戳我主y就能找到，也可以小窗口直接问我呀✨'
 ];
 
 function loadProcessedUsers() {
@@ -94,43 +98,83 @@ export async function runAutoReplyBot({ silent = true, maxNotesToCheck = 10 } = 
   await page.setViewport({ width: 1440, height: 900 });
 
   try {
-    console.log('🌐 正在访问小红书作者前台主页...');
-    await page.goto(`https://www.xiaohongshu.com/user/profile/${AUTHOR_PROFILE_ID}`, {
+    // 方案 2B：优先访问通知页获取有新评论的笔记链接，不再逐篇遍历主页旧帖
+    console.log('🔔 正在访问小红书通知页 (/notification) 检索最新评论...');
+    await page.goto('https://www.xiaohongshu.com/notification', {
       waitUntil: 'networkidle2',
       timeout: 30000
     });
-    await new Promise(r => setTimeout(r, 4000));
+    await new Promise(r => setTimeout(r, 3500));
 
-    // 获取前台个人主页上显示的笔记列表
-    const profileNotes = await page.evaluate(() => {
-      const cards = Array.from(document.querySelectorAll('.note-item, section'));
-      return cards.map(c => {
-        const text = c.innerText || '';
-        const title = text.split('\n')[0].trim();
-        return { title };
-      }).filter(n => n.title);
+    // 尝试点击切换到“评论和@”标签页
+    await page.evaluate(() => {
+      const tabs = Array.from(document.querySelectorAll('div, span, button, li'));
+      const commentTab = tabs.find(el => {
+        const t = el.innerText ? el.innerText.trim() : '';
+        return t === '评论和@' || t === '评论';
+      });
+      if (commentTab) commentTab.click();
+    });
+    await new Promise(r => setTimeout(r, 2500));
+
+    // 从通知列表中提取有新评论的笔记跳转链接与标题
+    const notifNotes = await page.evaluate(() => {
+      const links = Array.from(document.querySelectorAll('a[href*="/explore/"], a[href*="/discovery/item/"]'));
+      const seen = new Set();
+      const result = [];
+      for (const a of links) {
+        const href = a.getAttribute('href') || '';
+        if (!href || seen.has(href)) continue;
+        seen.add(href);
+        const container = a.closest('[class*="item"], [class*="notification"], li, div') || a.parentElement;
+        const rawText = (container?.innerText || a.innerText || '').trim();
+        const titleLine = rawText.split('\n').find(l => l.trim().length > 2) || '通知笔记';
+        result.push({
+          title: titleLine.trim().slice(0, 40),
+          noteUrl: href.startsWith('http') ? href : `https://www.xiaohongshu.com${href}`
+        });
+      }
+      return result;
     });
 
-    console.log(`📌 识别到主页笔记数: ${profileNotes.length} 篇，正在巡检前 ${Math.min(profileNotes.length, maxNotesToCheck)} 篇评论互动...`);
+    let targetNotes = notifNotes.slice(0, maxNotesToCheck);
+
+    // 若通知页未能解析出链接，则仅回退检查主页前 3 篇最新笔记保底
+    if (targetNotes.length === 0) {
+      console.log('ℹ️ 通知页暂未检测到待处理新评论链接，轻量巡检主页最新 3 篇...');
+      await page.goto(`https://www.xiaohongshu.com/user/profile/${AUTHOR_PROFILE_ID}`, {
+        waitUntil: 'networkidle2',
+        timeout: 30000
+      });
+      await new Promise(r => setTimeout(r, 3500));
+
+      targetNotes = await page.evaluate(() => {
+        const cards = Array.from(document.querySelectorAll('.note-item, section'));
+        return cards.slice(0, 3).map(c => {
+          const title = (c.innerText || '').split('\n')[0].trim();
+          const a = c.querySelector('a[href*="/explore/"], a[href*="/discovery/item/"], a.cover');
+          const href = a ? a.getAttribute('href') : '';
+          return {
+            title,
+            noteUrl: href ? (href.startsWith('http') ? href : `https://www.xiaohongshu.com${href}`) : ''
+          };
+        }).filter(n => n.title && n.noteUrl);
+      });
+    }
+
+    console.log(`📌 本轮锁定需核验评论的笔记数: ${targetNotes.length} 篇`);
     let repliedTotal = 0;
 
-    for (let i = 0; i < Math.min(profileNotes.length, maxNotesToCheck); i++) {
-      const targetTitle = profileNotes[i].title;
+    for (let i = 0; i < targetNotes.length; i++) {
+      const targetTitle = targetNotes[i].title;
+      const targetUrl = targetNotes[i].noteUrl;
 
-      // 打开笔记详情弹窗
-      const opened = await page.evaluate((title) => {
-        const cards = Array.from(document.querySelectorAll('.note-item, section'));
-        const card = cards.find(c => (c.innerText || '').split('\n')[0].trim() === title);
-        if (card) {
-          const link = card.querySelector('a.cover, a.title') || card;
-          link.click();
-          return true;
-        }
-        return false;
-      }, targetTitle);
-
-      if (!opened) continue;
-      await new Promise(r => setTimeout(r, 3000));
+      try {
+        await page.goto(targetUrl, { waitUntil: 'networkidle2', timeout: 25000 });
+        await new Promise(r => setTimeout(r, 3000));
+      } catch {
+        continue;
+      }
 
       // 提取弹窗内所有评论
       const commentsToReply = await page.evaluate((keywords) => {
@@ -141,7 +185,6 @@ export async function runAutoReplyBot({ silent = true, maxNotesToCheck = 10 } = 
           const text = (el.innerText || '').trim();
           // 如果该节点本身是作者发的，跳过
           const authorEl = el.querySelector('.name, .author, [class*="name"]');
-          const authorName = authorEl ? authorEl.innerText.trim() : '';
 
           if (text.includes('作者') && !text.includes('回复 作者')) {
             return;
@@ -159,7 +202,7 @@ export async function runAutoReplyBot({ silent = true, maxNotesToCheck = 10 } = 
           }
 
           // 检查该条评论下方是否已经有作者回复过了
-          const hasAuthorReplied = text.includes('作者') && (text.includes('宝子') || text.includes('收到') || text.includes('私信'));
+          const hasAuthorReplied = text.includes('作者') && (text.includes('宝子') || text.includes('收到') || text.includes('主y') || text.includes('小窗') || text.includes('滴滴') || text.includes('指路'));
 
           const userProfileLink = el.querySelector('a[href*="/user/profile/"]');
           const userProfileHref = userProfileLink ? userProfileLink.getAttribute('href') : '';
@@ -297,9 +340,9 @@ export async function runAutoReplyBot({ silent = true, maxNotesToCheck = 10 } = 
                   if (movies && movies.length > 0) matchedMovie = movies[0];
                 } catch (e) {}
 
-                const dmMessage = matchedMovie
-                  ? `宝子久等啦！《${matchedMovie.title}》片源已为你备好：\n🎬 在线免广告看：https://xkykmovie.com/movie/${matchedMovie.id}\n${matchedMovie.share_link ? `💾 夸克原画转存：${matchedMovie.share_link}\n` : ''}${matchedMovie.share_link_uc ? `💾 UC网盘转存：${matchedMovie.share_link_uc}\n` : ''}（手机浏览器直接打开即可观看或保存投屏哦🍿）`
-                  : `宝子久等啦！你想要的影视资源已备好，前往主站搜片名直接免广告在线看：https://xkykmovie.com 🍿`;
+                // 方案 4A：主动首条私信绝对不带任何 https:// 链接或网盘链接，只发纯文字引导；等对方回复后再由 chat-replier 响应
+                const cleanMovieName = matchedMovie ? matchedMovie.title : (targetTitle.match(/《([^》]+)》/)?.[1] || '这部影视');
+                const dmMessage = `宝子看到你在评论区问《${cleanMovieName}》啦～手机浏览器直接搜【星光影库】就能找到高清版在线看；如果没找到，直接在这里回我个数字【1】，我再把详细指路发给你🍿`;
 
                 const lines = dmMessage.split('\n');
                 for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {

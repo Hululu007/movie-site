@@ -49,7 +49,7 @@ async function sendDingTalkBatchReport({ successList, failedList, totalCount }) 
     ? `\n\n⚠️ **异常项目 (${failedList.length} 个)**:\n` + failedList.map(f => `- 《${f.title}》: ${f.error}`).join('\n')
     : '';
 
-  const text = `### ⏰ 小红书每小时定时发帖任务报告
+  const text = `### ⏰ 小红书自动发帖任务报告
 ---
 - ⏱️ **执行时间**：${now}
 - 📊 **本轮计划**：${totalCount} 篇笔记 | **实际成功**：<font color="#008000">**${successList.length}** 篇</font>
@@ -58,7 +58,7 @@ async function sendDingTalkBatchReport({ successList, failedList, totalCount }) 
 ${itemsMarkdown}${failedMarkdown}
 
 ---
-> 💡 下次自动化发布将于 **1 小时后** 静默触发。如需微调请查看本地日志。`;
+> 💡 下次发布将在 **约 2 小时后（含随机时间块抖动）** 静默触发。`;
 
   try {
     await fetch(finalUrl, {
@@ -246,14 +246,29 @@ export async function runBatchHourlyTask({
   if (!force && currentHour >= 0 && currentHour < 9) {
     console.log(`\n===============================================================`);
     console.log(`🌙 当前时间 ${currentHour} 点属于凌晨免打扰时段 (00:00 ~ 09:00 不发帖)`);
-    console.log(`💤 跳过本轮自动发帖以保护账号防封并符合真人作息。自动回复机器人仍保持 24 小时全天候正常运行！`);
+    console.log(`💤 跳过本轮自动发帖以保护账号防封并符合真人作息。`);
     console.log(`===============================================================\n`);
     return;
   }
 
+  // 非强制模式下，加入 3~38 分钟 + 随机秒数的随机时间块，彻底打散固定整点发布特征
+  if (!force) {
+    const randomWaitMs = (Math.floor(Math.random() * 36) + 3) * 60 * 1000 + Math.floor(Math.random() * 60) * 1000;
+    const waitMin = (randomWaitMs / 60000).toFixed(1);
+    console.log(`🎲 [防封随机时间块] 本轮将在随机延迟 ${waitMin} 分钟后发布，模拟真人不定时操作...`);
+    await new Promise(r => setTimeout(r, randomWaitMs));
+
+    // 延迟结束后再次检查是否已跨入凌晨免打扰时段
+    const afterWaitHour = new Date().getHours();
+    if (afterWaitHour >= 0 && afterWaitHour < 9) {
+      console.log(`🌙 随机延迟后已进入凌晨免打扰时段 (${afterWaitHour} 点)，本轮安全跳过。`);
+      return;
+    }
+  }
+
   try {
-    // 默认每轮随机 2 到 3 篇笔记，符合真实博主发布节奏
-    const targetCount = count || (Math.floor(Math.random() * 2) + 2); // 2 or 3
+    // 每 2 小时轮次默认发布 1 篇笔记（避免单轮连发多篇触发高频风控）
+    const targetCount = count || 1;
 
     console.log(`\n===============================================================`);
     console.log(`⏰ 启动小红书每小时定时发帖任务（目标篇数: ${targetCount} 篇，静默模式: ${silent}）`);
@@ -292,7 +307,7 @@ export async function runBatchHourlyTask({
 
         // 3. 调起自动化发布
         console.log('  🚀 提交至创作者服务平台...');
-        await publishToXiaohongshu({
+        const pubResult = await publishToXiaohongshu({
           imagePath,
           title: postTitle,
           content: body,
@@ -301,13 +316,15 @@ export async function runBatchHourlyTask({
           silent
         });
 
-        // 记录成功历史
+        // 记录成功历史（含小红书 noteId / noteUrl，供 10 分钟后定向首评）
         history.push({
           id: movie.id,
           title: movie.title,
           publishedAt: new Date().toISOString(),
           postTitle,
-          imagePath
+          imagePath,
+          noteId: pubResult?.noteId || null,
+          noteUrl: pubResult?.noteUrl || null
         });
         saveHistory(history);
 

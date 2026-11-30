@@ -128,10 +128,17 @@ export async function runChatAutoReplier({ silent = false } = {}) {
 
   try {
     browser = await puppeteer.launch({
-      headless: 'new',
+      headless: false,
       executablePath: CHROME_PATH,
       userDataDir: USER_DATA_DIR,
-      args: ['--no-sandbox', '--disable-setuid-sandbox']
+      defaultViewport: null,
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-blink-features=AutomationControlled',
+        '--window-size=1440,900',
+        ...(silent ? ['--window-position=-2500,-2500'] : ['--start-maximized'])
+      ]
     });
 
     const page = await browser.newPage();

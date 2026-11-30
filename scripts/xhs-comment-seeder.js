@@ -7,13 +7,26 @@ const USER_DATA_DIR = 'C:/Users/dy776/.gemini/antigravity/scratch/xhs_chrome_pro
 const SEED_HISTORY_FILE = path.resolve('xhs_comment_seeded.json');
 const AUTHOR_PROFILE_ID = '67a0997c000000000a03d69e';
 
-// 首评暗号引导词库（随机挑选，以作者身份留言引导，不带任何违规外链）
+const HISTORY_FILE = path.resolve('xhs_history.json');
+
+// 首评暗号引导词库（3A 轻度自然谐音替换，去掉“私信/直达码/片源”等高危词）
 const FIRST_COMMENTS = [
-  '🎬 超清片源和投屏指南都备好啦～想看的小伙伴在评论区打【想看】或扣【1】，看到都会逐一私信发你哦👇',
-  '✨ 已经整理好高清版留着二刷！需要的友友在评论区留个【想看】或【怎么看】，收到会第一时间私发观影指南与直达码～',
-  '🍿 大屏看细节太震撼了！片源已打包，不知道怎么看或想在线看的宝子打【1】或【怎么看】，戳你发详细指引👇',
-  '🎬 这部后劲真的太足了！想看全片或不知道怎么看的朋友直接评论区留言【想看】或【怎么看】，看到后会一一私信分享～'
+  '🎬 4K高清版和投屏指路都备好啦～想看的宝子在评论区留言【1】或者直接看我主y置顶，看到会一一滴滴你👇',
+  '✨ 已经存好超清版留着二刷啦！需要的友友评论区留个【想看】或【1】，小窗口给你发指路哦～',
+  '🍿 大屏看细节真的绝！不知道去哪看或想一起看的宝子留言【1】，点我头像小窗滴滴也行👇',
+  '🎬 这部后劲真的太足了！想看全集完整版的友友评论区留个【想看】，看到后会挨个小窗分享～'
 ];
+
+function loadHistory() {
+  if (fs.existsSync(HISTORY_FILE)) {
+    try {
+      return JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf-8'));
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
 
 function loadSeeded() {
   if (fs.existsSync(SEED_HISTORY_FILE)) {
@@ -108,90 +121,51 @@ export async function seedMatureNotes({ silent = true, maxPerRun = 5 } = {}) {
   await page.setViewport({ width: 1440, height: 900 });
 
   try {
-    // 1. 获取满足“满10分钟”条件的笔记标题集合
-    const matureTitles = await getMatureNoteTitles(page);
-
-    // 2. 访问前台作者个人主页
-    console.log('🌐 正在访问小红书前台个人主页...');
-    await page.goto(`https://www.xiaohongshu.com/user/profile/${AUTHOR_PROFILE_ID}`, {
-      waitUntil: 'networkidle2',
-      timeout: 30000
-    });
-    await new Promise(r => setTimeout(r, 4000));
-
-    // 获取前台个人主页上显示的所有笔记卡片信息
-    const profileNotes = await page.evaluate(() => {
-      const cards = Array.from(document.querySelectorAll('.note-item, section'));
-      return cards.map((c, index) => {
-        const text = c.innerText || '';
-        const title = text.split('\n')[0].trim();
-        return { index, title };
-      }).filter(n => n.title);
+    // 1. 优先从本地发布记录 xhs_history.json 筛选发布满 10 分钟且未留首评的帖子（方案 1A）
+    const history = loadHistory();
+    const now = Date.now();
+    const pendingFromHistory = history.filter(h => {
+      if (!h.noteUrl) return false;
+      const diffMin = (now - new Date(h.publishedAt).getTime()) / (1000 * 60);
+      if (diffMin < 10) return false;
+      const keyId = h.noteId || h.postTitle || h.title;
+      return !seeded.has(keyId) && !seeded.has(h.postTitle) && !seeded.has(h.title);
     });
 
-    console.log(`📌 个人主页当前识别到笔记数: ${profileNotes.length} 篇`);
+    console.log(`📌 从本地发布库匹配到发布满 10 分钟且待留首评笔记: ${pendingFromHistory.length} 篇`);
     let seededCount = 0;
 
-    for (const note of profileNotes) {
+    for (const h of pendingFromHistory) {
       if (seededCount >= maxPerRun) {
         console.log(`🛑 达到单轮最大首评挂载上限 (${maxPerRun} 篇)，留待下轮继续巡检...`);
         break;
       }
 
-      // 如果明确需要满10分钟，且该笔记不在满10分钟列表内，则跳过
-      if (matureTitles && !matureTitles.has(note.title)) {
-        console.log(`⏳ 《${note.title}》尚未发布满 10 分钟，跳过`);
+      const displayTitle = h.postTitle || h.title;
+      const seedKey = h.noteId || displayTitle;
+      console.log(`\n🎯 正在定向打开笔记: 《${displayTitle}》 (${h.noteId || 'no-id'})`);
+
+      try {
+        await page.goto(h.noteUrl, { waitUntil: 'networkidle2', timeout: 25000 });
+        await new Promise(r => setTimeout(r, 3500));
+      } catch (navErr) {
+        console.warn(`  ⚠️ 打开笔记链接失败: ${navErr.message}`);
         continue;
       }
-
-      // 如果已在历史首评记录中，跳过
-      if (seeded.has(note.title)) {
-        continue;
-      }
-
-      console.log(`\n🎯 正在处理笔记: 《${note.title}》`);
-
-      // 打开笔记详情弹窗
-      const opened = await page.evaluate((targetTitle) => {
-        const cards = Array.from(document.querySelectorAll('.note-item, section'));
-        const card = cards.find(c => {
-          const t = (c.innerText || '').split('\n')[0].trim();
-          return t === targetTitle;
-        });
-        if (card) {
-          const link = card.querySelector('a.cover, a.title') || card;
-          if (link) {
-            link.click();
-            return true;
-          }
-        }
-        return false;
-      }, note.title);
-
-      if (!opened) {
-        console.warn(`  ⚠️ 未能打开卡片: 《${note.title}》`);
-        continue;
-      }
-
-      await new Promise(r => setTimeout(r, 3500));
 
       // 检查评论区是否已经留过首评
       const alreadyCommented = await page.evaluate(() => {
         const comments = Array.from(document.querySelectorAll('.comment-item, .parent-comment, [class*="comment-item"]'));
         return comments.some(el => {
           const text = el.innerText || '';
-          return text.includes('作者') && (text.includes('想看') || text.includes('扣【1】') || text.includes('片源') || text.includes('指南'));
+          return text.includes('作者') && (text.includes('想看') || text.includes('留言') || text.includes('1') || text.includes('滴滴') || text.includes('小窗'));
         });
       });
 
       if (alreadyCommented) {
         console.log(`  ✓ 评论区检测到已有作者首评，标记记录并跳过`);
-        seeded.add(note.title);
+        seeded.add(seedKey);
         saveSeeded(Array.from(seeded));
-
-        // 关闭弹窗
-        await page.keyboard.press('Escape');
-        await new Promise(r => setTimeout(r, 1500));
         continue;
       }
 
@@ -206,7 +180,6 @@ export async function seedMatureNotes({ silent = true, maxPerRun = 5 } = {}) {
         await page.keyboard.type(randomComment, { delay: 35 });
         await new Promise(r => setTimeout(r, 1000));
 
-        // 点击提交发送
         const submitted = await page.evaluate(() => {
           const btn = document.querySelector('button.submit, .btn.submit');
           if (btn) {
@@ -218,7 +191,7 @@ export async function seedMatureNotes({ silent = true, maxPerRun = 5 } = {}) {
 
         if (submitted) {
           console.log(`  🎉 评论已提交成功！`);
-          seeded.add(note.title);
+          seeded.add(seedKey);
           saveSeeded(Array.from(seeded));
           seededCount++;
         } else {
@@ -230,12 +203,8 @@ export async function seedMatureNotes({ silent = true, maxPerRun = 5 } = {}) {
         console.warn(`  ⚠️ 输入或发送首评失败: ${inputErr.message}`);
       }
 
-      // 关闭弹窗恢复主页列表
-      await page.keyboard.press('Escape');
-      await new Promise(r => setTimeout(r, 2000));
-
-      // 频率保护：每次首评间隔 6-10 秒
-      const waitSec = Math.floor(Math.random() * 5) + 6;
+      // 频率保护：每次首评间隔 8-15 秒
+      const waitSec = Math.floor(Math.random() * 8) + 8;
       console.log(`  ⏳ 频控安全停顿 ${waitSec} 秒...`);
       await new Promise(r => setTimeout(r, waitSec * 1000));
     }

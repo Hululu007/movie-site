@@ -72,75 +72,8 @@ export async function runAutomationPipeline() {
     console.warn('⚠️ 在线播放巡检异常（不阻断主流程）:', err.message);
   }
 
-  // 7. Telegram 影迷私域群每日新片自动广播
-  console.log('\n[步骤 7/8] 正在执行 Telegram 影迷群新片自动广播...');
-  try {
-    const { sendMovieCardToTelegram, detectChatId } = await import('./telegram-service.js');
-    let chatId = process.env.TELEGRAM_CHAT_ID;
-    if (!chatId) {
-      const detected = await detectChatId();
-      if (detected?.id) {
-        chatId = detected.id;
-        console.log(`✓ 自动侦测到目标 Telegram 群组: ${detected.title} (ID: ${chatId})`);
-      }
-    }
-    if (chatId) {
-      // 严格资源门禁：只有拥有有效网盘转存（UC/夸克）或在线播放流的影视，才允许纳入 TG 发送池
-      const validResourceSql = `
-        has_metadata = TRUE AND (
-          (share_link_uc IS NOT NULL AND LENGTH(TRIM(share_link_uc)) > 10) OR
-          (share_link IS NOT NULL AND LENGTH(TRIM(share_link)) > 10) OR
-          (online_play_url IS NOT NULL AND LENGTH(TRIM(online_play_url)) > 10)
-        )
-      `;
-
-      // 优先选取尚未广播推送过、且已就绪资源的优质新片（优先转存网盘，其次在线切片）
-      let tgMovieRes = await pool.query(
-        `SELECT id, title, year, score, intro, poster_url, share_link, share_link_uc, online_play_url, category, actors
-         FROM resources
-         WHERE ${validResourceSql}
-           AND tg_pushed_at IS NULL
-         ORDER BY 
-           CASE WHEN ((share_link_uc IS NOT NULL AND LENGTH(TRIM(share_link_uc)) > 10) OR (share_link IS NOT NULL AND LENGTH(TRIM(share_link)) > 10)) THEN 1 ELSE 2 END ASC,
-           year DESC, score DESC, created_at DESC
-         LIMIT 1`
-      );
-
-      // 若所有已就绪且有资源的影视均已广播过一轮，则按最早推送时间平滑轮播，绝不推送无资源的影视
-      if (tgMovieRes.rows.length === 0) {
-        tgMovieRes = await pool.query(
-          `SELECT id, title, year, score, intro, poster_url, share_link, share_link_uc, online_play_url, category, actors
-           FROM resources
-           WHERE ${validResourceSql}
-           ORDER BY 
-             tg_pushed_at ASC NULLS FIRST,
-             CASE WHEN ((share_link_uc IS NOT NULL AND LENGTH(TRIM(share_link_uc)) > 10) OR (share_link IS NOT NULL AND LENGTH(TRIM(share_link)) > 10)) THEN 1 ELSE 2 END ASC,
-             year DESC, score DESC
-           LIMIT 1`
-        );
-      }
-
-      if (tgMovieRes.rows.length > 0) {
-        const movieToPush = tgMovieRes.rows[0];
-        const ok = await sendMovieCardToTelegram(movieToPush, { chatId });
-        if (ok) {
-          await pool.query('UPDATE resources SET tg_pushed_at = NOW() WHERE id = $1', [movieToPush.id]);
-          const driveLabel = movieToPush.share_link_uc 
-            ? 'UC专属' 
-            : (movieToPush.share_link ? '夸克专属' : '极速在线看');
-          console.log(`📢 成功向 Telegram 广播新片: 《${movieToPush.title}》 (${movieToPush.year}) [${driveLabel}] 并标记已推送防重`);
-        } else {
-          console.warn(`⚠️ Telegram 广播发送未成功，暂不标记已推送: 《${movieToPush.title}》`);
-        }
-      } else {
-        console.log('ℹ️ 当前暂无任何带可用资源的影视条目可供 Telegram 广播');
-      }
-    } else {
-      console.log('ℹ️ 暂未配置 TELEGRAM_CHAT_ID 或机器人尚未被拉入群聊，跳过本轮 TG 发送');
-    }
-  } catch (tgErr) {
-    console.warn('⚠️ Telegram 广播异常（不阻断主流程）:', tgErr.message);
-  }
+  // 7. Telegram 影迷群推送已解绑至独立定时任务 (scripts/tg-hot-pusher.js / tg-hot-push.yml)
+  console.log('\n[步骤 7/8] Telegram 影迷群广播已解绑为独立任务，本流水线跳过 TG 发送。');
 
   // 8. 搜索引擎 IndexNow 全网即时推送 (通知必应 / 微软蜘蛛爬取全站)
   console.log('\n[步骤 8/8] 执行搜索引擎 IndexNow 全量页面即时推送...');
