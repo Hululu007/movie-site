@@ -36,7 +36,7 @@ async function harvestDriveForMovie(pool, movie, driveType, { isEnabled, isCapac
 
   console.log(`  🔍 正在检索《${movie.title}》公开 ${cfg.label} 分享...`);
   try {
-    const shares = await searchDriveShares(driveType, movie.title);
+    const shares = await searchDriveShares(driveType, movie.title, { year: movie.year });
     for (const s of shares) {
       const inspect = await inspectDriveShare(driveType, s.pwd_id);
       if (!inspect.pass) {

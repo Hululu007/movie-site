@@ -168,10 +168,35 @@ function buildSearchVariants(title) {
   return variants;
 }
 
+const NON_VIDEO_SHARE_REGEX = /(短剧|小说|电子书|网文|有声书|广播剧|合辑|总链|\d+册|全套合集|电子版|PDF|EPUB|MOBI|AZW3|漫画|教程|课程|讲义|资料合集)/i;
+const VIDEO_HINT_REGEX = /(4K|2160p|1080p|HDR|DV|杜比|WEB-DL|高码率|全集|更\d+集|更新至|H265|HEVC)/i;
+
+function normalizeMatchText(str) {
+  return (str || '').replace(/[\s《》【】\[\]()（）:：\-—·.,!?，。！？]/g, '').toLowerCase();
+}
+
+function rankSearchShares(list, rawTitle, year) {
+  const normQuery = normalizeMatchText(rawTitle);
+  const filtered = list.filter(item => !NON_VIDEO_SHARE_REGEX.test(item.title || ''));
+  return filtered
+    .map((item, idx) => {
+      const title = (item.title || '').trim();
+      const normTitle = normalizeMatchText(title);
+      let score = 0;
+      if (normQuery && normTitle.startsWith(normQuery)) score += 100;
+      else if (normQuery && normTitle.includes(normQuery)) score += 20;
+      if (year && title.includes(String(year))) score += 30;
+      if (VIDEO_HINT_REGEX.test(title)) score += 20;
+      return { item, score, idx };
+    })
+    .sort((a, b) => (b.score - a.score) || (a.idx - b.idx))
+    .map(x => x.item);
+}
+
 /**
  * 1. 统一公共搜源（支持 UC 与 夸克）
  */
-export async function searchDriveShares(driveType, title) {
+export async function searchDriveShares(driveType, title, { year = null } = {}) {
   const cfg = getDriveConfig(driveType);
   const rawTitle = (title || '').trim();
   const variants = buildSearchVariants(rawTitle);
@@ -232,8 +257,8 @@ export async function searchDriveShares(driveType, title) {
       }
 
       if (list.length > 0) {
-        const filtered = list.filter(item => !/(短剧|小说|电子书|网文|有声书|广播剧|合辑|总链)/i.test(item.title || ''));
-        const resList = filtered.length > 0 ? filtered : list;
+        const resList = rankSearchShares(list, rawTitle, year);
+        if (resList.length === 0) continue;
         if (q !== rawTitle) {
           console.log(`  💡 [${cfg.label}] 采用优化关键词《${q}》匹配到 ${resList.length} 个公开分享`);
         }
@@ -246,6 +271,26 @@ export async function searchDriveShares(driveType, title) {
 
 const isDirEntry = f => f.dir === true || f.file_type === 0 || f.file_type === 'dir';
 const isVideoEntry = f => !isDirEntry(f) && /\.(mp4|mkv|ts|mov|avi|flv|wmv|m3u8|iso)$/i.test(f.file_name || '');
+
+async function hasVideoInShareTree(driveType, pwdId, stoken, entries, depth = 0) {
+  if (entries.some(isVideoEntry)) return true;
+  if (depth >= 2) return false;
+
+  const dirs = entries.filter(f => isDirEntry(f) && !NON_VIDEO_SHARE_REGEX.test(f.file_name || ''));
+  for (const dir of dirs.slice(0, 5)) {
+    const res = await driveFetch(
+      driveType,
+      `/share/sharepage/detail?pwd_id=${pwdId}&stoken=${encodeURIComponent(stoken)}&pdir_fid=${dir.fid}&force=0&_page=1&_size=50`,
+      { withCookie: driveType === 'quark' }
+    );
+    const data = await res.json();
+    const subList = data.data?.list || [];
+    if (await hasVideoInShareTree(driveType, pwdId, stoken, subList, depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * 2. 统一分享质检
@@ -263,6 +308,9 @@ export async function inspectDriveShare(driveType, pwdId) {
       return { pass: false, reason: `链接失效或无stoken (${tData.message || 'error'})` };
     }
     const stoken = tData.data.stoken;
+    if (NON_VIDEO_SHARE_REGEX.test(tData.data.title || '')) {
+      return { pass: false, reason: '非影视资源标题(电子书/短剧/教程等)' };
+    }
 
     const detailRes = await driveFetch(
       driveType,
@@ -273,14 +321,13 @@ export async function inspectDriveShare(driveType, pwdId) {
     const list = dData.data?.list || [];
     if (list.length === 0) return { pass: false, reason: '分享列表为空' };
 
-    const validDir = f => isDirEntry(f) && !/(txt|小说|电子书|网文)/i.test(f.file_name || '');
-    const hasVideoOrDir = list.some(f => validDir(f) || isVideoEntry(f));
-    if (!hasVideoOrDir) return { pass: false, reason: '无有效视频或目录(过滤纯文本/空目录)' };
-
     const allZipOrExe = list.every(f => /\.(zip|rar|7z|tar|gz|exe|apk|txt|doc|pdf)$/i.test(f.file_name || ''));
     if (allZipOrExe) return { pass: false, reason: '纯压缩包或程序安装包' };
 
     if (list.length > 50) return { pass: false, reason: `项目数量过多(${list.length})，规避会员等级限制` };
+
+    const hasVideo = await hasVideoInShareTree(driveType, pwdId, stoken, list, 0);
+    if (!hasVideo) return { pass: false, reason: '目录内无有效视频文件(过滤电子书/纯图文/空目录)' };
 
     return {
       pass: true,
