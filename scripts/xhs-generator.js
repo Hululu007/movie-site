@@ -512,16 +512,19 @@ export async function generateXhsCopySmart(movie) {
   const introText = (movie.intro || '').replace(/\s+/g, ' ').trim().slice(0, 260) || '暂无简介';
 
   const prompt = [
-    '你是一个真实的小红书影视博主，请根据下面这部作品的真实内容，写1个自然、口语化、有追剧/看片共鸣感的小红书标题。',
+    '你是一个真实的小红书影视博主，请根据下面这部作品的真实内容，用纯真人分享口吻写1条笔记（包含标题和正文）。',
     `片名：${movie.title}`,
-    `分类：${category} | 状态：${statusText} | 评分：${movie.score || '8.0'}`,
+    `年份：${movie.year || ''} | 分类：${category} | 状态：${statusText} | 评分：${movie.score || '8.0'}`,
     `剧情简介：${introText}`,
     '硬性要求：',
-    '1. 严格控制在 10~19 个汉字以内（绝对不能超过 20 字）。',
-    '2. 不要生硬地直接套“❗️《片名》”模板，优先结合剧情看点、人物冲突、反转悬念或追更情绪来起标题（可以不带片名，或自然融入）。',
-    '3. 如果是“连载中”，绝对不能出现“全集、刷完、已完结”等字眼，可以自然体现“追更、刚更、等不及”。',
-    '4. 严禁出现“私信、链接、资源、网盘、4K原盘”等违规词。',
-    '5. 只输出最终标题这一行纯文本，不要加引号、序号或任何解释。'
+    '1. 标题严格控制在 10~19 个汉字以内（绝对不能超过 20 字），结合剧情看点或追剧情绪起标题，不要生硬套用《片名》模板。',
+    '2. 正文写 120~240 字左右的自然口语影评/追剧碎碎念（像普通影迷聊天，可适当分段和少量自然 emoji），严禁出现“【片名】【评分】【精选台词】━━━ ①②③”等任何机器模板排版。',
+    '3. 如果是“连载中”，绝对不能出现“全集、刷完、已完结”等字眼。',
+    '4. 严禁出现“私信、链接、资源、网盘、4K原盘、主y、滴滴、扣1、sx”等任何引流或谐音敏感词，也不要留“留言领资源”引导。',
+    '5. 严格按以下格式输出，第一行为标题，第二行写 ===，第三行起为正文（不要加任何多余解释）：',
+    '标题文本',
+    '===',
+    '正文文本'
   ].join('\n');
 
   try {
@@ -531,7 +534,9 @@ export async function generateXhsCopySmart(movie) {
       shell: false
     });
     if (res.status === 0 && res.stdout) {
-      const candidate = res.stdout
+      const rawOut = res.stdout.trim();
+      const parts = rawOut.split(/\r?\n===\r?\n/);
+      const candidateTitle = (parts[0] || '')
         .split('\n')
         .map(l => l.trim())
         .filter(Boolean)
@@ -539,16 +544,25 @@ export async function generateXhsCopySmart(movie) {
         ?.replace(/^["'《「]|["'》」]$/g, '')
         .replace(/^(标题[:：]\s*)/i, '')
         .trim();
+      const candidateBody = (parts.slice(1).join('\n') || '').trim();
 
-      if (candidate && candidate.length >= 6 && candidate.length <= 20 && !/(私信|网盘|资源|链接|4K原盘)/i.test(candidate)) {
-        if (!(isOngoing && /(全集|刷完|已完结)/.test(candidate))) {
-          console.log(`  ✨ agy 内容生成标题: "${candidate}" (${candidate.length}字)`);
-          return { ...base, selectedTitle: candidate };
-        }
+      const bannedRe = /(私信|网盘|资源|链接|4K原盘|主y|滴滴|扣\s*1|sx)/i;
+      const ongoingBad = isOngoing && /(全集|刷完|已完结)/;
+      const titleOk = candidateTitle && candidateTitle.length >= 6 && candidateTitle.length <= 20 && !bannedRe.test(candidateTitle) && !ongoingBad;
+      const bodyOk = candidateBody && candidateBody.length >= 60 && !bannedRe.test(candidateBody) && !(isOngoing && /(全集|刷完|已完结)/.test(candidateBody));
+
+      if (titleOk && bodyOk) {
+        const finalBody = `${candidateBody}\n\n${base.topics.map(t => `#${t}`).join(' ')}`;
+        console.log(`  ✨ agy 内容生成自然标题与正文: "${candidateTitle}" (${candidateTitle.length}字)`);
+        return { ...base, selectedTitle: candidateTitle, body: finalBody };
+      }
+      if (titleOk) {
+        console.log(`  ✨ agy 内容生成标题: "${candidateTitle}" (${candidateTitle.length}字)`);
+        return { ...base, selectedTitle: candidateTitle };
       }
     }
   } catch (err) {
-    console.warn('  ⚠️ agy 标题生成降级使用本地模板:', err.message);
+    console.warn('  ⚠️ agy 文案生成降级使用本地模板:', err.message);
   }
 
   return base;

@@ -251,6 +251,17 @@ export async function runBatchHourlyTask({
     return;
   }
 
+  // 每日最多发布 1 篇（Asia/Shanghai 自然日），彻底杜绝当日高频连发触发相似文案风控
+  if (!force) {
+    const todayStr = new Date().toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' });
+    const historyCheck = loadHistory();
+    const postedToday = historyCheck.some(h => h.publishedAt && new Date(h.publishedAt).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' }) === todayStr);
+    if (postedToday) {
+      console.log(`🛡️ [每日限额保护] 今日 (${todayStr}) 已发布过 1 篇笔记，跳过本轮发帖以防高频风控。`);
+      return;
+    }
+  }
+
   // 非强制模式下，加入 3~38 分钟 + 随机秒数的随机时间块，彻底打散固定整点发布特征
   if (!force) {
     const randomWaitMs = (Math.floor(Math.random() * 36) + 3) * 60 * 1000 + Math.floor(Math.random() * 60) * 1000;

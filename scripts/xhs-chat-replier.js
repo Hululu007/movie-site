@@ -6,9 +6,8 @@ import { getMovies, closeDbPool } from '../src/lib/db.js';
 const CHROME_PATH = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const USER_DATA_DIR = 'C:/Users/dy776/.gemini/antigravity/scratch/xhs_chrome_profile';
 const CHAT_PROCESSED_FILE = path.resolve('xhs_chat_replied.json');
-const BASE_WEBSITE_URL = 'https://xkykmovie.com';
 
-// 礼貌结束语正则（无需再重复推送影视资源链接）
+// 礼貌结束语正则（无需再重复回复）
 const COURTESY_CLOSING_REGEX = /^(好的|谢谢|多谢|感谢|收到|ok|已阅|好哒|好嘞|谢了|太感谢了|辛苦啦?)[!！~。.\s]*$/i;
 
 function loadProcessedChats() {
@@ -88,27 +87,14 @@ async function buildReplyContent(parsedTitle) {
   }
 
   if (matchedMovie) {
-    const lines = [
-      `宝子久等啦！《${matchedMovie.title}》超清完整版片源已备好：`,
-      `🎬 免广告在线高清看：${BASE_WEBSITE_URL}/movie/${matchedMovie.id}`
+    return [
+      `哈喽宝子～《${matchedMovie.title}》我平时是在外面用【星光影库】追的，画面和字幕都很稳。`,
+      `你打开手机浏览器直接搜“星光影库”，进去后搜片名《${matchedMovie.title}》就能找到，注意别进错山寨站哈🍿`
     ];
-
-    if (matchedMovie.share_link) {
-      lines.push(`💾 夸克网盘原画转存：${matchedMovie.share_link}`);
-    }
-    if (matchedMovie.share_link_uc) {
-      lines.push(`💾 UC网盘无损转存：${matchedMovie.share_link_uc}`);
-    }
-
-    lines.push(`（手机浏览器点开即可直接播放，也支持一键转存到网盘投屏看哦🍿）`);
-    return lines;
   }
 
-  // 若未匹配到特定片名，引导至站内自主搜索
   return [
-    `宝子你好！为你整理了全网海量4K超清影视片源库：`,
-    `🎬 影视直达主站：${BASE_WEBSITE_URL}`,
-    `💡 在站内直接搜索你想看的电影或电视剧名，即可一键免广告在线看或保存到网盘投屏！🍿`
+    `哈喽宝子！平时看片我一般用【星光影库】，直接用手机浏览器搜“星光影库”就能找到入口，进去搜片名很方便～`
   ];
 }
 
