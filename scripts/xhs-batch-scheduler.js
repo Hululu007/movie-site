@@ -251,13 +251,14 @@ export async function runBatchHourlyTask({
     return;
   }
 
-  // 每日最多发布 1 篇（Asia/Shanghai 自然日），彻底杜绝当日高频连发触发相似文案风控
+  // 每日最多发布 5 篇（Asia/Shanghai 自然日），随每 2 小时定时任务分散发布
+  const MAX_DAILY_POSTS = 5;
   if (!force) {
     const todayStr = new Date().toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' });
     const historyCheck = loadHistory();
-    const postedToday = historyCheck.some(h => h.publishedAt && new Date(h.publishedAt).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' }) === todayStr);
-    if (postedToday) {
-      console.log(`🛡️ [每日限额保护] 今日 (${todayStr}) 已发布过 1 篇笔记，跳过本轮发帖以防高频风控。`);
+    const todayCount = historyCheck.filter(h => h.publishedAt && new Date(h.publishedAt).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' }) === todayStr).length;
+    if (todayCount >= MAX_DAILY_POSTS) {
+      console.log(`🛡️ [每日限额保护] 今日 (${todayStr}) 已发布 ${todayCount}/${MAX_DAILY_POSTS} 篇笔记，跳过本轮发帖。`);
       return;
     }
   }
