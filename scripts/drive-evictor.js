@@ -10,7 +10,7 @@ import {
 
 const CN_COUNTRIES = new Set(['CN', '中国', '中国大陆', '华语', 'HK', 'TW', '中国香港', '中国台湾']);
 
-async function sendEvictionReport({ beforeFreeGb, afterFreeGb, totalTb, evictedList }) {
+export async function sendEvictionReport({ beforeFreeGb, afterFreeGb, totalTb, evictedList, addedQuarkItems = [] }) {
   const webhookUrl = process.env.DINGTALK_WEBHOOK || 'https://oapi.dingtalk.com/robot/send?access_token=b4b05e7b29bfcd9d649c48a3669a201817e5069255bfd2d30cf14b28747ebe4d';
   const secret = process.env.DINGTALK_SECRET || 'SECc1a492c159ef4fcd7a81cb81e505f8534fe0ed817a90467be300c6808cef4b10';
   if (!webhookUrl || !secret) return;
@@ -27,7 +27,13 @@ async function sendEvictionReport({ beforeFreeGb, afterFreeGb, totalTb, evictedL
       `${idx + 1}. 《${e.title}》 (${e.country || '未知'}, ${e.sizeGb} GB) - ${e.fallbackDesc}`
     ).join('\n');
 
-    const text = `### 🧹 夸克网盘空间自动腾挪报告\n---\n- ⚠️ **触发原因**：剩余空间不足 (${beforeFreeGb} GB < 30 GB)\n- 🗑️ **本轮淘汰**：${evictedList.length} 部零点击冷门/海外大体积资源\n- 📦 **清理后剩余**：<font color="#008000">**${afterFreeGb} GB**</font> / ${totalTb} TB\n\n**清理明细**：\n${lines}`;
+    const addedSection = addedQuarkItems.length > 0
+      ? `\n\n**腾挪后本轮新增夸克资源 (${addedQuarkItems.length} 部)**：\n` + addedQuarkItems.map((item, idx) =>
+          `${idx + 1}. 《${item.title}》 (${item.year || '-'}) - ${item.desc}`
+        ).join('\n')
+      : `\n\n**腾挪后本轮新增夸克资源**：暂无新增`;
+
+    const text = `### 🧹 夸克网盘空间自动腾挪报告\n---\n- ⚠️ **触发原因**：剩余空间不足 (${beforeFreeGb} GB < 30 GB)\n- 🗑️ **本轮淘汰**：${evictedList.length} 部零点击冷门/海外大体积资源\n- 📦 **清理后剩余**：<font color="#008000">**${afterFreeGb} GB**</font> / ${totalTb} TB\n\n**清理明细**：\n${lines}${addedSection}`;
 
     await fetch(finalUrl, {
       method: 'POST',
@@ -50,7 +56,8 @@ async function sendEvictionReport({ beforeFreeGb, afterFreeGb, totalTb, evictedL
 export async function evictColdQuarkResources({
   triggerBelowGb = 30,
   targetFreeGb = 150,
-  maxEvictPerRun = 10
+  maxEvictPerRun = 10,
+  sendNotify = true
 } = {}) {
   console.log('===============================================================');
   console.log('🧹【夸克网盘冷门空间巡检】检查是否需要自动腾挪空间...');
@@ -230,7 +237,7 @@ export async function evictColdQuarkResources({
 
   console.log(`✅ 夸克自动腾挪结束：共淘汰 ${evictedList.length} 部，当前剩余空间: ${afterFreeGb} GB`);
 
-  if (evictedList.length > 0) {
+  if (sendNotify && evictedList.length > 0) {
     await sendEvictionReport({
       beforeFreeGb: initialCap.freeGb,
       afterFreeGb,
@@ -239,7 +246,14 @@ export async function evictColdQuarkResources({
     });
   }
 
-  return { triggered: true, evicted: evictedList.length, freeGb: afterFreeGb, evictedList };
+  return {
+    triggered: true,
+    evicted: evictedList.length,
+    beforeFreeGb: initialCap.freeGb,
+    freeGb: afterFreeGb,
+    totalTb: initialCap.totalTb,
+    evictedList
+  };
 }
 
 if (process.argv[1]?.endsWith('drive-evictor.js')) {

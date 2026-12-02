@@ -1,7 +1,7 @@
 import { checkDriveCookies } from './cookie-monitor.js';
 import { fetchDoubanHotSeeds } from './fetch-douban-hot.js';
 import { enrichTmdbMetadata } from './enrich-tmdb-metadata.js';
-import { evictColdQuarkResources } from './drive-evictor.js';
+import { evictColdQuarkResources, sendEvictionReport } from './drive-evictor.js';
 import { harvestResourceData } from './harvest-resource-data.js';
 import { runOnlineStreamAudit } from './online-play-monitor.js';
 import { sendDingTalkTaskSummary } from './dingtalk-service.js';
@@ -48,8 +48,21 @@ export async function runAutomationPipeline() {
     console.log('⚠️ 网盘凭证已失效，跳过本批次新片转存，保护现有资源与账号安全');
   } else {
     try {
-      await evictColdQuarkResources().catch(evErr => console.warn('⚠️ 夸克空间腾挪异常（不阻断主流程）:', evErr.message));
+      const evictStats = await evictColdQuarkResources({ sendNotify: false }).catch(evErr => {
+        console.warn('⚠️ 夸克空间腾挪异常（不阻断主流程）:', evErr.message);
+        return null;
+      });
       harvestStats = await harvestResourceData(25);
+      if (evictStats?.triggered && evictStats.evicted > 0) {
+        const addedQuarkItems = (harvestStats.updatedItems || []).filter(i => i.desc?.includes('夸克'));
+        await sendEvictionReport({
+          beforeFreeGb: evictStats.beforeFreeGb,
+          afterFreeGb: evictStats.freeGb,
+          totalTb: evictStats.totalTb,
+          evictedList: evictStats.evictedList,
+          addedQuarkItems
+        });
+      }
     } catch (err) {
       console.warn('⚠️ 影视自动搜源转存异常:', err.message);
     }
