@@ -1,5 +1,4 @@
 import { runAutoReplyBot } from './xhs-auto-replier.js';
-import { runChatAutoReplier } from './xhs-chat-replier.js';
 import { closeDbPool } from '../src/lib/db.js';
 
 async function main() {
@@ -26,24 +25,14 @@ async function main() {
   }
 
   console.log(`\n===============================================================`);
-  console.log(`🚀 [XHS_Comment_Replier_Bot] 启动本轮巡检 (通知页自然评论回复 + 无外链私信回复)`);
+  console.log(`🚀 [XHS_Comment_Replier_Bot] 启动本轮巡检 (通知页自然评论回复 · 已关闭自动发私信)`);
   console.log(`===============================================================`);
 
-  // 1. 扫描评论区，自然回复互动，不再自发“扣1”首评以免触发虚假互动风控
+  // 1. 扫描评论区，自然回复互动（不再自发首评、不再自动发送私信）
   try {
     await runAutoReplyBot({ silent: true });
   } catch (err) {
     console.error('⚠️ 自动回复评论步骤异常:', err.message);
-  }
-
-  // 2. 停顿 5 秒缓冲
-  await new Promise(r => setTimeout(r, 5000));
-
-  // 3. 扫描 Web IM 私信中心，无外链口语回复
-  try {
-    await runChatAutoReplier({ silent: true });
-  } catch (err) {
-    console.error('⚠️ 私信自动回复步骤异常:', err.message);
   }
 
   await closeDbPool().catch(() => {});
