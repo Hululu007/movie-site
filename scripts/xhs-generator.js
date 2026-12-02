@@ -182,6 +182,111 @@ function buildCoverHtml(templateName, { title, year, category, score, genres, ac
     </body></html>`;
   }
 
+  if (templateName === 'vertical-axis') {
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
+      *{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
+      body{width:1080px;height:1440px;background:#121316;color:#f4f4f5;display:grid;grid-template-columns:270px 1fr;overflow:hidden;}
+      .axis{padding:64px 36px;display:flex;flex-direction:column;justify-content:space-between;align-items:center;border-right:1px solid rgba(255,255,255,0.1);background:#16181d;}
+      .v-title{writing-mode:vertical-rl;text-orientation:upright;font-size:64px;font-weight:900;letter-spacing:8px;line-height:1.2;max-height:920px;overflow:hidden;color:#fff;}
+      .v-meta{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;}
+      .v-score{background:#f59e0b;color:#111;font-size:24px;font-weight:900;padding:8px 16px;border-radius:10px;}
+      .v-year{font-size:22px;color:#a1a1aa;font-weight:700;letter-spacing:2px;}
+      .visual{position:relative;overflow:hidden;display:flex;flex-direction:column;}
+      .visual img{width:100%;height:100%;object-fit:cover;display:block;}
+      .v-scrim{position:absolute;inset:0;background:linear-gradient(180deg,transparent 58%,rgba(18,19,22,0.92) 100%);}
+      .v-foot{position:absolute;left:44px;right:44px;bottom:48px;display:flex;flex-direction:column;gap:14px;}
+      .v-quote{font-size:27px;line-height:1.5;color:#e4e4e7;border-left:4px solid #f59e0b;padding-left:18px;}
+      .v-tags{font-size:21px;color:#a1a1aa;}
+    </style></head><body>
+      <div class="axis">
+        <div class="v-year">${year || '精选'} · ${safeCategory}</div>
+        <div class="v-title">${safeTitle}</div>
+        <div class="v-meta"><div class="v-score">★ ${score}</div></div>
+      </div>
+      <div class="visual">
+        <img src="${heroImg}"/>
+        <div class="v-scrim"></div>
+        <div class="v-foot">
+          <div class="v-quote">${safeQuote}</div>
+          <div class="v-tags">${genres.map(escapeHtml).join(' · ')} ｜ ${safeActors}</div>
+        </div>
+      </div>
+    </body></html>`;
+  }
+
+  if (templateName === 'top-title-scene') {
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
+      *{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
+      body{width:1080px;height:1440px;background:#18181b;color:#fafafa;padding:56px 56px 48px;display:flex;flex-direction:column;gap:32px;overflow:hidden;}
+      .head{display:flex;flex-direction:column;gap:18px;}
+      .eyebrow{display:flex;justify-content:space-between;align-items:center;font-size:22px;font-weight:700;color:#fbbf24;letter-spacing:1px;}
+      .title{font-size:70px;font-weight:900;line-height:1.1;color:#fff;}
+      .quote{font-size:27px;line-height:1.45;color:#d4d4d8;}
+      .scene{flex:1;border-radius:22px;overflow:hidden;position:relative;box-shadow:0 24px 54px rgba(0,0,0,0.65);}
+      .scene img{width:100%;height:100%;object-fit:cover;display:block;}
+      .foot{display:flex;justify-content:space-between;align-items:center;font-size:22px;color:#a1a1aa;padding-top:4px;}
+      .chips{display:flex;gap:10px;}
+      .chip{background:#27272a;padding:6px 16px;border-radius:8px;color:#e4e4e7;}
+    </style></head><body>
+      <div class="head">
+        <div class="eyebrow"><span>${year ? `${year} · ` : ''}${safeCategory}</span><span>豆瓣 ★ ${score}</span></div>
+        <div class="title">${safeTitle}</div>
+        <div class="quote">${safeQuote}</div>
+      </div>
+      <div class="scene"><img src="${heroImg}"/></div>
+      <div class="foot">
+        <div class="chips">${genres.map(g => `<span class="chip">${escapeHtml(g)}</span>`).join('')}</div>
+        <div>${safeActors}</div>
+      </div>
+    </body></html>`;
+  }
+
+  if (templateName === 'arch-frame') {
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
+      *{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
+      body{width:1080px;height:1440px;background:#1a1715;color:#f5efe6;padding:56px 76px;display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center;overflow:hidden;}
+      .kicker{font-size:22px;letter-spacing:4px;color:#d6b88d;font-weight:700;}
+      .arch{width:760px;height:860px;border-radius:380px 380px 24px 24px;overflow:hidden;border:2px solid rgba(214,184,141,0.35);box-shadow:0 30px 60px rgba(0,0,0,0.65);}
+      .arch img{width:100%;height:100%;object-fit:cover;display:block;}
+      .title{font-size:62px;font-weight:900;line-height:1.15;color:#fff;}
+      .sub{font-size:25px;line-height:1.5;color:#d6d3cd;max-width:860px;}
+      .meta{display:flex;gap:18px;align-items:center;font-size:23px;color:#d6b88d;font-weight:700;}
+    </style></head><body>
+      <div class="kicker">CINEMA ARCHIVE · ${year || 'CLASSIC'}</div>
+      <div class="arch"><img src="${posterDataUrl}"/></div>
+      <div class="title">${safeTitle}</div>
+      <div class="sub">${safeQuote}</div>
+      <div class="meta"><span>★ ${score}</span><span>·</span><span>${safeCategory}</span><span>·</span><span>${genres.map(escapeHtml).join(' / ')}</span></div>
+    </body></html>`;
+  }
+
+  if (templateName === 'color-block-pop') {
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
+      *{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
+      body{width:1080px;height:1440px;background:#fef3c7;color:#111827;position:relative;overflow:hidden;padding:54px;display:flex;flex-direction:column;justify-content:space-between;}
+      .accent{position:absolute;top:0;right:0;width:460px;height:520px;background:#f97316;border-bottom-left-radius:80px;z-index:0;}
+      .top{position:relative;z-index:2;display:flex;justify-content:space-between;align-items:center;}
+      .pill{background:#111827;color:#fef3c7;padding:10px 22px;border-radius:999px;font-size:22px;font-weight:800;}
+      .score{background:#fff;color:#ea580c;padding:10px 24px;border-radius:14px;font-size:28px;font-weight:900;box-shadow:0 8px 20px rgba(0,0,0,0.12);}
+      .card{position:relative;z-index:2;width:100%;height:760px;border-radius:26px;overflow:hidden;border:6px solid #111827;box-shadow:14px 14px 0 #111827;}
+      .card img{width:100%;height:100%;object-fit:cover;display:block;}
+      .foot{position:relative;z-index:2;display:flex;flex-direction:column;gap:14px;}
+      .title{font-size:66px;font-weight:900;line-height:1.1;color:#111827;}
+      .quote{font-size:27px;line-height:1.45;color:#374151;font-weight:600;}
+      .tags{display:flex;gap:10px;}
+      .tag{background:#111827;color:#fff;padding:7px 16px;border-radius:8px;font-size:20px;font-weight:700;}
+    </style></head><body>
+      <div class="accent"></div>
+      <div class="top"><span class="pill">${year || '热映'} · ${safeCategory}</span><span class="score">★ ${score}</span></div>
+      <div class="card"><img src="${heroImg}"/></div>
+      <div class="foot">
+        <div class="title">${safeTitle}</div>
+        <div class="quote">${safeQuote}</div>
+        <div class="tags">${genres.map(g => `<span class="tag">${escapeHtml(g)}</span>`).join('')}</div>
+      </div>
+    </body></html>`;
+  }
+
   // split-classic (优化版双栏)
   return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
     *{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
@@ -247,9 +352,10 @@ export async function renderXhsCover(movie, forceRegenerate = false, { template 
     if (sBuf) stillDataUrls.push(`data:image/jpeg;base64,${sBuf.toString('base64')}`);
   }
 
+  const baseTemplates = ['minimal-poster', 'editorial-light', 'split-classic', 'vertical-axis', 'top-title-scene', 'arch-frame', 'color-block-pop'];
   const poolTemplates = stillDataUrls.length >= 2
-    ? ['cinematic-stills', 'minimal-poster', 'editorial-light', 'split-classic']
-    : ['minimal-poster', 'editorial-light', 'split-classic'];
+    ? ['cinematic-stills', ...baseTemplates]
+    : baseTemplates;
   const chosenTemplate = template || poolTemplates[Math.floor(Math.random() * poolTemplates.length)];
   console.log(`  🎨 本次封面采用视觉模板: ${chosenTemplate} (剧照: ${stillDataUrls.length} 张)`);
 
