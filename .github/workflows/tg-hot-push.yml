@@ -1,16 +1,13 @@
 name: 📢 Telegram Hot Unpushed Broadcast
 
 on:
-  schedule:
-    # 独立于每日更新流水线，北京时间每天 10:15 / 14:15 / 19:15 / 22:30 推送未发过的热门影视
-    - cron: '15 2,6,11 * * *'
-    - cron: '30 14 * * *'
+  # 已并入 daily-pipeline.yml 随 Cloudflare Worker 准点执行（每次随机 2~3 条），此处仅保留手动触发兜底
   workflow_dispatch:
     inputs:
       limit:
-        description: '本次推送未发过的热门影视数量'
+        description: '本次推送数量（留空则随机 2~3 条）'
         required: false
-        default: '1'
+        default: ''
 
 jobs:
   tg-push:
@@ -40,5 +37,5 @@ jobs:
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TG_PUSH_LIMIT: ${{ github.event.inputs.limit || '1' }}
+          TG_PUSH_LIMIT: ${{ github.event.inputs.limit }}
         run: node scripts/tg-hot-pusher.js

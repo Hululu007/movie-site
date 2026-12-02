@@ -74,8 +74,18 @@ export async function runAutomationPipeline() {
     console.warn('⚠️ 在线播放巡检异常（不阻断主流程）:', err.message);
   }
 
-  // 7. Telegram 影迷群推送已解绑至独立定时任务 (scripts/tg-hot-pusher.js / tg-hot-push.yml)
-  console.log('\n[步骤 7/8] Telegram 影迷群广播已解绑为独立任务，本流水线跳过 TG 发送。');
+  // 7. Telegram 影迷群准点推送（每次随机发送 2~3 条，优先最近更新的连载剧集与新挂载资源）
+  console.log('\n[步骤 7/8] 启动 Telegram 影迷群准点广播 (优先最近更新/新挂载资源)...');
+  try {
+    const { runTgHotPusher } = await import('./tg-hot-pusher.js');
+    const priorityTitles = Array.from(new Set([
+      ...(harvestStats.updatedItems || []).map(i => i.title),
+      ...(episodeStats.items || []).map(i => i.title)
+    ].filter(Boolean)));
+    await runTgHotPusher({ priorityTitles, closePool: false });
+  } catch (tgErr) {
+    console.warn('⚠️ Telegram 群广播异常（不阻断主流程）:', tgErr.message);
+  }
 
   // 8. 搜索引擎 IndexNow 全网即时推送 (通知必应 / 微软蜘蛛爬取全站)
   console.log('\n[步骤 8/8] 执行搜索引擎 IndexNow 全量页面即时推送...');
