@@ -72,10 +72,156 @@ export function fetchPosterBuffer(rawPoster) {
   return null;
 }
 
+function parseStills(rawStills) {
+  if (Array.isArray(rawStills)) return rawStills.filter(Boolean);
+  if (typeof rawStills === 'string') {
+    try {
+      const parsed = JSON.parse(rawStills);
+      if (Array.isArray(parsed)) return parsed.filter(Boolean);
+    } catch {}
+  }
+  return [];
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildCoverHtml(templateName, { title, year, category, score, genres, actors, introQuote, posterDataUrl, stillDataUrls }) {
+  const safeTitle = escapeHtml(title);
+  const safeQuote = escapeHtml(introQuote);
+  const safeActors = escapeHtml(actors);
+  const safeCategory = escapeHtml(category);
+  const heroImg = stillDataUrls[0] || posterDataUrl;
+  const subImg1 = stillDataUrls[1] || posterDataUrl;
+  const subImg2 = stillDataUrls[2] || stillDataUrls[0] || posterDataUrl;
+
+  if (templateName === 'cinematic-stills') {
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
+      *{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
+      body{width:1080px;height:1440px;background:#111318;color:#f8fafc;display:flex;flex-direction:column;overflow:hidden;}
+      .collage{display:grid;grid-template-rows:620px 330px;gap:12px;padding:24px 24px 0 24px;}
+      .hero{width:100%;height:100%;border-radius:20px;overflow:hidden;position:relative;}
+      .hero img,.sub img{width:100%;height:100%;object-fit:cover;display:block;}
+      .sub-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+      .sub{border-radius:16px;overflow:hidden;}
+      .pill{position:absolute;top:24px;left:24px;background:rgba(17,19,24,0.78);backdrop-filter:blur(8px);padding:10px 22px;border-radius:999px;font-size:24px;font-weight:700;color:#fbbf24;border:1px solid rgba(251,191,36,0.35);}
+      .bottom{flex:1;padding:34px 42px 42px;display:flex;flex-direction:column;justify-content:space-between;}
+      .meta{display:flex;align-items:center;gap:14px;font-size:24px;color:#94a3b8;font-weight:600;}
+      .score{color:#fbbf24;font-weight:800;}
+      .title{font-size:66px;font-weight:900;line-height:1.12;color:#ffffff;letter-spacing:-1px;}
+      .quote{font-size:28px;line-height:1.48;color:#cbd5e1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+      .tags{display:flex;gap:10px;}
+      .tag{background:rgba(255,255,255,0.08);padding:8px 18px;border-radius:8px;font-size:21px;color:#e2e8f0;}
+    </style></head><body>
+      <div class="collage">
+        <div class="hero"><img src="${heroImg}"/><div class="pill">${year ? `${year} · ` : ''}${safeCategory}</div></div>
+        <div class="sub-row">
+          <div class="sub"><img src="${subImg1}"/></div>
+          <div class="sub"><img src="${subImg2}"/></div>
+        </div>
+      </div>
+      <div class="bottom">
+        <div class="meta"><span class="score">★ ${score}</span><span>·</span><span>${genres.map(escapeHtml).join(' / ')}</span></div>
+        <div class="title">${safeTitle}</div>
+        <div class="quote">${safeQuote}</div>
+        <div class="tags">${genres.map(g => `<span class="tag">#${escapeHtml(g)}</span>`).join('')}</div>
+      </div>
+    </body></html>`;
+  }
+
+  if (templateName === 'minimal-poster') {
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
+      *{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
+      body{width:1080px;height:1440px;background:#0a0a0c;color:#fff;position:relative;overflow:hidden;}
+      .bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
+      .scrim{position:absolute;inset:0;background:linear-gradient(180deg,rgba(10,10,12,0.08) 0%,rgba(10,10,12,0.18) 45%,rgba(10,10,12,0.88) 78%,rgba(10,10,12,0.98) 100%);}
+      .top-tag{position:absolute;top:48px;right:48px;background:rgba(0,0,0,0.62);backdrop-filter:blur(8px);padding:12px 24px;border-radius:12px;font-size:24px;font-weight:700;color:#fde68a;border:1px solid rgba(253,230,138,0.3);}
+      .footer{position:absolute;left:56px;right:56px;bottom:58px;display:flex;flex-direction:column;gap:20px;}
+      .chips{display:flex;gap:12px;align-items:center;}
+      .chip{background:rgba(255,255,255,0.16);backdrop-filter:blur(6px);padding:8px 18px;border-radius:999px;font-size:22px;font-weight:600;}
+      .title{font-size:74px;font-weight:900;line-height:1.1;text-shadow:0 6px 24px rgba(0,0,0,0.75);}
+      .quote{font-size:28px;line-height:1.5;color:#e2e8f0;border-left:5px solid #f59e0b;padding-left:20px;}
+    </style></head><body>
+      <img class="bg" src="${posterDataUrl}"/>
+      <div class="scrim"></div>
+      <div class="top-tag">豆瓣 ${score} 分</div>
+      <div class="footer">
+        <div class="chips"><span class="chip">${year || '热映'}</span><span class="chip">${safeCategory}</span>${genres.slice(0, 2).map(g => `<span class="chip">${escapeHtml(g)}</span>`).join('')}</div>
+        <div class="title">${safeTitle}</div>
+        <div class="quote">${safeQuote}</div>
+      </div>
+    </body></html>`;
+  }
+
+  if (templateName === 'editorial-light') {
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
+      *{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
+      body{width:1080px;height:1440px;background:#f5f2eb;color:#18181b;padding:54px 60px;display:flex;flex-direction:column;justify-content:space-between;}
+      .top{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #18181b;padding-bottom:18px;font-size:22px;font-weight:700;letter-spacing:1.5px;color:#52525b;}
+      .frame{width:100%;height:780px;border-radius:16px;overflow:hidden;box-shadow:0 24px 48px rgba(24,24,27,0.14);}
+      .frame img{width:100%;height:100%;object-fit:cover;display:block;}
+      .info{display:flex;flex-direction:column;gap:18px;}
+      .row{display:flex;align-items:baseline;justify-content:space-between;gap:20px;}
+      .title{font-size:62px;font-weight:900;line-height:1.12;color:#09090b;}
+      .score-box{background:#18181b;color:#f5f2eb;padding:10px 22px;border-radius:12px;font-size:28px;font-weight:800;flex-shrink:0;}
+      .quote{font-size:27px;line-height:1.5;color:#3f3f46;}
+      .meta{font-size:22px;color:#71717a;font-weight:600;}
+    </style></head><body>
+      <div class="top"><span>WEEKLY FILM JOURNAL</span><span>${year || ''} · ${safeCategory}</span></div>
+      <div class="frame"><img src="${heroImg}"/></div>
+      <div class="info">
+        <div class="row"><div class="title">${safeTitle}</div><div class="score-box">★ ${score}</div></div>
+        <div class="quote">${safeQuote}</div>
+        <div class="meta">${genres.map(escapeHtml).join(' · ')} ｜ ${safeActors}</div>
+      </div>
+    </body></html>`;
+  }
+
+  // split-classic (优化版双栏)
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
+    *{margin:0;padding:0;box-sizing:border-box;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
+    body{width:1080px;height:1440px;background:#090d16;color:#fff;overflow:hidden;position:relative;}
+    .backdrop{position:absolute;inset:0;background-image:url('${posterDataUrl}');background-size:cover;background-position:center top;filter:blur(34px) brightness(0.28);transform:scale(1.1);}
+    .overlay{position:absolute;inset:0;background:linear-gradient(180deg,rgba(9,13,22,0.35) 0%,rgba(9,13,22,0.88) 70%,rgba(9,13,22,0.98) 100%);}
+    .content{position:relative;z-index:10;width:100%;height:100%;padding:64px;display:flex;flex-direction:column;justify-content:space-between;}
+    .top-pill{align-self:flex-start;background:rgba(251,191,36,0.14);border:1px solid rgba(251,191,36,0.35);padding:10px 22px;border-radius:999px;font-size:23px;font-weight:700;color:#fbbf24;}
+    .center{display:flex;gap:46px;align-items:center;}
+    .poster{width:440px;height:630px;border-radius:24px;overflow:hidden;box-shadow:0 28px 60px rgba(0,0,0,0.8);flex-shrink:0;}
+    .poster img{width:100%;height:100%;object-fit:cover;}
+    .side{display:flex;flex-direction:column;gap:22px;}
+    .title{font-size:62px;font-weight:900;line-height:1.15;}
+    .score{font-size:32px;font-weight:800;color:#fbbf24;}
+    .tags{display:flex;flex-wrap:wrap;gap:10px;}
+    .tag{background:rgba(255,255,255,0.12);padding:7px 16px;border-radius:8px;font-size:21px;color:#e2e8f0;}
+    .cast{font-size:22px;color:#94a3b8;line-height:1.5;}
+    .quote-box{background:rgba(255,255,255,0.06);border-left:4px solid #f59e0b;padding:24px 30px;border-radius:14px;font-size:26px;line-height:1.5;color:#e2e8f0;}
+  </style></head><body>
+    <div class="backdrop"></div><div class="overlay"></div>
+    <div class="content">
+      <div class="top-pill">${year ? `${year} · ` : ''}${safeCategory}口碑推荐</div>
+      <div class="center">
+        <div class="poster"><img src="${posterDataUrl}"/></div>
+        <div class="side">
+          <div class="title">${safeTitle}</div>
+          <div class="score">⭐ ${score} 分</div>
+          <div class="tags">${genres.map(g => `<span class="tag">${escapeHtml(g)}</span>`).join('')}</div>
+          <div class="cast">主演：${safeActors}</div>
+        </div>
+      </div>
+      <div class="quote-box">${safeQuote}</div>
+    </div>
+  </body></html>`;
+}
+
 /**
- * 2. 使用 Chrome 无头渲染生成 3:4 爆款视觉封面图 (1080 x 1440)
+ * 2. 使用 Chrome 无头渲染生成 3:4 多风格视觉封面图 (1080 x 1440)
  */
-export async function renderXhsCover(movie, forceRegenerate = false) {
+export async function renderXhsCover(movie, forceRegenerate = false, { template = null } = {}) {
   const fileName = `${movie.title.replace(/[\/\\?%*:|"<>]/g, '_')}_xhs_3x4.jpg`;
   const outputPath = path.join(OUTPUT_DIR, fileName);
 
@@ -90,8 +236,22 @@ export async function renderXhsCover(movie, forceRegenerate = false) {
   if (!posterBuf) {
     throw new Error(`无法获取影视《${movie.title}》的海报图片，取消生成以防产出空白封面`);
   }
-  const posterUrl = `data:image/jpeg;base64,${posterBuf.toString('base64')}`;
+  const posterDataUrl = `data:image/jpeg;base64,${posterBuf.toString('base64')}`;
   console.log(`  ✓ 成功下载海报并转为本地 Base64 内存直嵌 (大小: ${(posterBuf.length / 1024).toFixed(1)} KB)`);
+
+  // 按需拉取最多 3 张高清剧照用于拼图/杂志风模板
+  const rawStills = parseStills(movie.stills).slice(0, 3);
+  const stillDataUrls = [];
+  for (const sUrl of rawStills) {
+    const sBuf = fetchPosterBuffer(sUrl);
+    if (sBuf) stillDataUrls.push(`data:image/jpeg;base64,${sBuf.toString('base64')}`);
+  }
+
+  const poolTemplates = stillDataUrls.length >= 2
+    ? ['cinematic-stills', 'minimal-poster', 'editorial-light', 'split-classic']
+    : ['minimal-poster', 'editorial-light', 'split-classic'];
+  const chosenTemplate = template || poolTemplates[Math.floor(Math.random() * poolTemplates.length)];
+  console.log(`  🎨 本次封面采用视觉模板: ${chosenTemplate} (剧照: ${stillDataUrls.length} 张)`);
 
   const browser = await puppeteer.launch({
     executablePath: CHROME_PATH,
@@ -104,218 +264,22 @@ export async function renderXhsCover(movie, forceRegenerate = false) {
   const genres = Array.isArray(movie.tags) ? movie.tags.slice(0, 3) : ['剧情', '热门'];
   const actors = movie.actors || '群星领衔主演';
   const score = movie.score || 8.0;
+  const cleanIntro = (movie.intro || '').replace(/\s+/g, ' ').trim();
+  const introQuote = cleanIntro
+    ? (cleanIntro.length > 52 ? cleanIntro.slice(0, 52) + '...' : cleanIntro)
+    : '光影与情绪拉满的一部口碑佳作，后劲大到走不出来。';
 
-  const html = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
-    body {
-      width: 1080px;
-      height: 1440px;
-      background: #090d16;
-      color: #fff;
-      overflow: hidden;
-      position: relative;
-    }
-    .backdrop {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      background-image: url('${posterUrl}');
-      background-size: cover;
-      background-position: center top;
-      filter: blur(32px) brightness(0.32);
-      transform: scale(1.1);
-    }
-    .overlay {
-      position: absolute;
-      inset: 0;
-      background: linear-gradient(180deg, rgba(9,13,22,0.3) 0%, rgba(9,13,22,0.8) 55%, rgba(9,13,22,0.98) 100%);
-    }
-    .content {
-      position: relative;
-      z-index: 10;
-      width: 100%;
-      height: 100%;
-      padding: 60px 70px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-    }
-    .header-bar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    .brand-badge {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      background: rgba(255, 107, 0, 0.15);
-      border: 1px solid rgba(255, 107, 0, 0.4);
-      padding: 12px 26px;
-      border-radius: 40px;
-      font-size: 24px;
-      font-weight: 700;
-      color: #ff8c00;
-    }
-    .quality-badge {
-      background: linear-gradient(135deg, #f59e0b, #ea580c);
-      padding: 12px 24px;
-      border-radius: 14px;
-      font-size: 22px;
-      font-weight: 800;
-      letter-spacing: 1px;
-      box-shadow: 0 4px 20px rgba(234, 88, 12, 0.4);
-    }
-    .center-showcase {
-      display: flex;
-      gap: 50px;
-      align-items: center;
-      margin-top: 20px;
-    }
-    .poster-frame {
-      width: 440px;
-      height: 620px;
-      border-radius: 28px;
-      overflow: hidden;
-      box-shadow: 0 30px 60px rgba(0,0,0,0.85), 0 0 0 2px rgba(255,255,255,0.15);
-      flex-shrink: 0;
-    }
-    .poster-frame img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-    }
-    .info-side {
-      display: flex;
-      flex-direction: column;
-      gap: 22px;
-    }
-    .tagline-pill {
-      display: inline-block;
-      color: #fbbf24;
-      font-size: 24px;
-      font-weight: 700;
-      background: rgba(251, 191, 36, 0.12);
-      padding: 8px 18px;
-      border-radius: 8px;
-      border-left: 4px solid #fbbf24;
-    }
-    .movie-title {
-      font-size: 64px;
-      font-weight: 900;
-      line-height: 1.15;
-      text-shadow: 0 4px 16px rgba(0,0,0,0.6);
-      background: linear-gradient(180deg, #ffffff 40%, #cbd5e1 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-    .meta-row {
-      display: flex;
-      gap: 16px;
-      align-items: center;
-    }
-    .score-badge {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 32px;
-      font-weight: 800;
-      color: #fbbf24;
-    }
-    .genres-list {
-      display: flex;
-      gap: 10px;
-    }
-    .genre-tag {
-      background: rgba(255,255,255,0.1);
-      padding: 6px 16px;
-      border-radius: 8px;
-      font-size: 20px;
-      color: #e2e8f0;
-    }
-    .cast-text {
-      font-size: 22px;
-      color: #94a3b8;
-      line-height: 1.5;
-    }
-    .bottom-card {
-      background: rgba(15, 23, 42, 0.85);
-      border: 1px solid rgba(255, 107, 0, 0.35);
-      border-radius: 28px;
-      padding: 34px 44px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      box-shadow: 0 20px 40px rgba(0,0,0,0.5);
-    }
-    .cta-text h3 {
-      font-size: 32px;
-      font-weight: 800;
-      color: #fff;
-      margin-bottom: 8px;
-    }
-    .cta-text p {
-      font-size: 22px;
-      color: #94a3b8;
-    }
-    .cta-btn {
-      background: linear-gradient(135deg, #ff6b00, #ff8c00);
-      color: #fff;
-      font-size: 24px;
-      font-weight: 800;
-      padding: 16px 32px;
-      border-radius: 20px;
-      box-shadow: 0 10px 25px rgba(255, 107, 0, 0.4);
-    }
-  </style>
-</head>
-<body>
-  <div class="backdrop"></div>
-  <div class="overlay"></div>
-  <div class="content">
-    <div class="header-bar">
-      <div class="brand-badge">🎬 影迷私藏推荐</div>
-      <div class="quality-badge">豆瓣高分 · 口碑佳作</div>
-    </div>
-
-    <div class="center-showcase">
-      <div class="poster-frame">
-        <img src="${posterUrl}" />
-      </div>
-      <div class="info-side">
-        <div class="tagline-pill">${movie.year} · 必看高分神作</div>
-        <h1 class="movie-title">《${movie.title}》</h1>
-        <div class="meta-row">
-          <div class="score-badge">⭐ ${score}分</div>
-          <div class="genres-list">
-            ${genres.map(g => `<span class="genre-tag">${g}</span>`).join('')}
-          </div>
-        </div>
-        <div class="cast-text">
-          <strong>领衔主演：</strong><br/>
-          ${actors}
-        </div>
-      </div>
-    </div>
-
-    <div class="bottom-card">
-      <div class="cta-text">
-        <h3>院线超清视效 · 沉浸观影</h3>
-        <p>杜比全景声 · 细节纤毫毕现 · 建议大屏观赏</p>
-      </div>
-      <div class="cta-btn">影迷私藏推荐 ⭐</div>
-    </div>
-  </div>
-</body>
-</html>
-  `;
+  const html = buildCoverHtml(chosenTemplate, {
+    title: movie.title,
+    year: movie.year || '',
+    category: movie.category || '电影',
+    score,
+    genres,
+    actors,
+    introQuote,
+    posterDataUrl,
+    stillDataUrls
+  });
 
   try {
     await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 15000 });
