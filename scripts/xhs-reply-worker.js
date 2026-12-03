@@ -1,3 +1,4 @@
+import { seedMatureNotes } from './xhs-comment-seeder.js';
 import { runAutoReplyBot } from './xhs-auto-replier.js';
 import { closeDbPool } from '../src/lib/db.js';
 
@@ -25,10 +26,20 @@ async function main() {
   }
 
   console.log(`\n===============================================================`);
-  console.log(`🚀 [XHS_Comment_Replier_Bot] 启动本轮巡检 (通知页自然评论回复 · 已关闭自动发私信)`);
+  console.log(`🚀 [XHS_Comment_Replier_Bot] 启动本轮巡检 (10分钟自然剧情首评 + 通知页自然评论回复 · 已关闭私信)`);
   console.log(`===============================================================`);
 
-  // 1. 扫描评论区，自然回复互动（不再自发首评、不再自动发送私信）
+  // 1. 扫描发布满 10 分钟的笔记，挂载每篇不重样的自然剧情讨论首评
+  try {
+    await seedMatureNotes({ silent: true });
+  } catch (err) {
+    console.error('⚠️ 首评挂载步骤异常 (继续执行下一阶段):', err.message);
+  }
+
+  // 2. 停顿 5 秒缓冲
+  await new Promise(r => setTimeout(r, 5000));
+
+  // 3. 扫描评论区，自然回复互动（不再自动发送私信）
   try {
     await runAutoReplyBot({ silent: true });
   } catch (err) {

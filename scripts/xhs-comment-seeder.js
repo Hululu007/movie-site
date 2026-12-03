@@ -1,21 +1,59 @@
 import puppeteer from 'puppeteer-core';
 import fs from 'fs';
 import path from 'path';
+import { spawnSync } from 'child_process';
 
 const CHROME_PATH = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const USER_DATA_DIR = 'C:/Users/dy776/.gemini/antigravity/scratch/xhs_chrome_profile';
 const SEED_HISTORY_FILE = path.resolve('xhs_comment_seeded.json');
-const AUTHOR_PROFILE_ID = '67a0997c000000000a03d69e';
 
 const HISTORY_FILE = path.resolve('xhs_history.json');
 
-// 首评暗号引导词库（3A 轻度自然谐音替换，去掉“私信/直达码/片源”等高危词）
-const FIRST_COMMENTS = [
-  '🎬 4K高清版和投屏指路都备好啦～想看的宝子在评论区留言【1】或者直接看我主y置顶，看到会一一滴滴你👇',
-  '✨ 已经存好超清版留着二刷啦！需要的友友评论区留个【想看】或【1】，小窗口给你发指路哦～',
-  '🍿 大屏看细节真的绝！不知道去哪看或想一起看的宝子留言【1】，点我头像小窗滴滴也行👇',
-  '🎬 这部后劲真的太足了！想看全集完整版的友友评论区留个【想看】，看到后会挨个小窗分享～'
+const FALLBACK_DISCUSSION_COMMENTS = [
+  '你们看到哪一段最上头？我个人觉得节奏和配乐都太抓人了，评论区聊聊～',
+  '刚刷完还在回味，有看过的朋友来说说你们给这部打几分呀？',
+  '细节真的埋得好多，二刷才看懂前面的伏笔，有人注意到吗？',
+  '个人觉得这部最绝的是人物塑造，全员都不降智，你们最喜欢哪个角色？'
 ];
+
+function generateFirstCommentSmart(movieTitle, postTitle) {
+  const withBrandHint = Math.random() < 0.3;
+  const prompt = [
+    '你是一个真实的小红书影视博主，刚发完一条笔记，10分钟后想在自己笔记评论区发1条自然口语的首评，用来带动大家讨论剧情。',
+    `片名：${movieTitle || '未知'}`,
+    `笔记标题：${postTitle || ''}`,
+    '硬性要求：',
+    '1. 控制在 18~55 个汉字，像真人在评论区补充碎碎念或向网友提问（每篇句式要有变化）。',
+    withBrandHint
+      ? '2. 可以极自然地顺带提一句“我平时是在星光影库看的，画质挺稳”之类的话（必须自然融入，不能像广告）。'
+      : '2. 纯粹聊剧情、演技、结局或向网友提问，不要提任何网站或平台名字。',
+    '3. 严禁出现“扣1、想看、主页、主y、私信、小窗、滴滴、sx、置顶、链接、网盘、资源、4K原盘、留言领”等任何营销引流或谐音词。',
+    '4. 只输出这一条评论纯文本，不要加引号或解释。'
+  ].join('\n');
+
+  try {
+    const res = spawnSync('agy.exe', ['-p', prompt], {
+      encoding: 'utf-8',
+      timeout: 30000,
+      shell: false
+    });
+    if (res.status === 0 && res.stdout) {
+      const candidate = res.stdout
+        .split('\n')
+        .map(l => l.trim())
+        .filter(Boolean)
+        .pop()
+        ?.replace(/^["'「]|["'」]$/g, '')
+        .trim();
+      const bannedRe = /(私信|网盘|资源|链接|4K原盘|主y|滴滴|扣\s*1|sx|小窗|置顶|想看|留言领)/i;
+      if (candidate && candidate.length >= 10 && candidate.length <= 80 && !bannedRe.test(candidate)) {
+        return candidate;
+      }
+    }
+  } catch {}
+
+  return FALLBACK_DISCUSSION_COMMENTS[Math.floor(Math.random() * FALLBACK_DISCUSSION_COMMENTS.length)];
+}
 
 function loadHistory() {
   if (fs.existsSync(HISTORY_FILE)) {
@@ -127,7 +165,7 @@ export async function seedMatureNotes({ silent = true, maxPerRun = 5 } = {}) {
     const pendingFromHistory = history.filter(h => {
       if (!h.noteUrl) return false;
       const diffMin = (now - new Date(h.publishedAt).getTime()) / (1000 * 60);
-      if (diffMin < 10) return false;
+      if (diffMin < 10 || diffMin > 48 * 60) return false;
       const keyId = h.noteId || h.postTitle || h.title;
       return !seeded.has(keyId) && !seeded.has(h.postTitle) && !seeded.has(h.title);
     });
@@ -156,10 +194,7 @@ export async function seedMatureNotes({ silent = true, maxPerRun = 5 } = {}) {
       // 检查评论区是否已经留过首评
       const alreadyCommented = await page.evaluate(() => {
         const comments = Array.from(document.querySelectorAll('.comment-item, .parent-comment, [class*="comment-item"]'));
-        return comments.some(el => {
-          const text = el.innerText || '';
-          return text.includes('作者') && (text.includes('想看') || text.includes('留言') || text.includes('1') || text.includes('滴滴') || text.includes('小窗'));
-        });
+        return comments.some(el => (el.innerText || '').includes('作者'));
       });
 
       if (alreadyCommented) {
@@ -175,9 +210,9 @@ export async function seedMatureNotes({ silent = true, maxPerRun = 5 } = {}) {
         await page.focus('#content-textarea, .content-input');
         await new Promise(r => setTimeout(r, 600));
 
-        const randomComment = FIRST_COMMENTS[Math.floor(Math.random() * FIRST_COMMENTS.length)];
-        console.log(`  ✍️ 输入首评暗号: "${randomComment}"`);
-        await page.keyboard.type(randomComment, { delay: 35 });
+        const firstComment = generateFirstCommentSmart(h.title, h.postTitle);
+        console.log(`  ✍️ 输入自然讨论首评: "${firstComment}"`);
+        await page.keyboard.type(firstComment, { delay: 35 });
         await new Promise(r => setTimeout(r, 1000));
 
         const submitted = await page.evaluate(() => {
