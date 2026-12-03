@@ -27,6 +27,7 @@ export async function publishToXiaohongshu({
     '--no-sandbox',
     '--disable-setuid-sandbox',
     '--disable-blink-features=AutomationControlled',
+    '--disable-quic',
     '--window-size=1920,1080'
   ];
 
@@ -51,7 +52,7 @@ export async function publishToXiaohongshu({
 
   console.log('🌐 正在访问小红书创作者服务平台发布页...');
   try {
-    for (let attempt = 1; attempt <= 2; attempt++) {
+    for (let attempt = 1; attempt <= 4; attempt++) {
       try {
         await page.goto('https://creator.xiaohongshu.com/publish/publish?source=official', {
           waitUntil: 'domcontentloaded',
@@ -59,8 +60,9 @@ export async function publishToXiaohongshu({
         });
         break;
       } catch (navErr) {
-        if (attempt === 2) throw navErr;
-        await new Promise(r => setTimeout(r, 2000));
+        if (attempt === 4) throw navErr;
+        console.warn(`  ⚠️ 第 ${attempt} 次访问发布页连接重置 (${navErr.message})，${attempt * 3}秒后重试...`);
+        await new Promise(r => setTimeout(r, attempt * 3000));
       }
     }
 
