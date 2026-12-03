@@ -136,27 +136,40 @@ export async function runAutoReplyBot({ silent = true, maxNotesToCheck = 10 } = 
 
     let targetNotes = notifNotes.slice(0, maxNotesToCheck);
 
-    // 若通知页未能解析出链接，则仅回退检查主页前 3 篇最新笔记保底
+    // 若通知页未能解析出链接，则动态打开当前登录账号的“我”主页，轻量巡检最新 3 篇笔记保底
     if (targetNotes.length === 0) {
-      console.log('ℹ️ 通知页暂未检测到待处理新评论链接，轻量巡检主页最新 3 篇...');
-      await page.goto(`https://www.xiaohongshu.com/user/profile/${AUTHOR_PROFILE_ID}`, {
+      console.log('ℹ️ 通知页暂未检测到待处理新评论链接，轻量巡检当前账号主页最新 3 篇...');
+      await page.goto('https://www.xiaohongshu.com/explore', {
         waitUntil: 'networkidle2',
         timeout: 30000
       });
-      await new Promise(r => setTimeout(r, 3500));
-
-      targetNotes = await page.evaluate(() => {
-        const cards = Array.from(document.querySelectorAll('.note-item, section'));
-        return cards.slice(0, 3).map(c => {
-          const title = (c.innerText || '').split('\n')[0].trim();
-          const a = c.querySelector('a[href*="/explore/"], a[href*="/discovery/item/"], a.cover');
-          const href = a ? a.getAttribute('href') : '';
-          return {
-            title,
-            noteUrl: href ? (href.startsWith('http') ? href : `https://www.xiaohongshu.com${href}`) : ''
-          };
-        }).filter(n => n.title && n.noteUrl);
+      await new Promise(r => setTimeout(r, 2500));
+      const myProfileHref = await page.evaluate(() => {
+        const links = Array.from(document.querySelectorAll('.side-bar a[href*="/user/profile/"], a[href*="/user/profile/"]'));
+        const me = links.find(a => (a.innerText || '').trim() === '我');
+        return me ? me.getAttribute('href') : null;
       });
+      if (myProfileHref) {
+        const profileUrl = myProfileHref.startsWith('http') ? myProfileHref : `https://www.xiaohongshu.com${myProfileHref}`;
+        await page.goto(profileUrl, {
+          waitUntil: 'networkidle2',
+          timeout: 30000
+        });
+        await new Promise(r => setTimeout(r, 3500));
+
+        targetNotes = await page.evaluate(() => {
+          const cards = Array.from(document.querySelectorAll('.note-item, section'));
+          return cards.slice(0, 3).map(c => {
+            const title = (c.innerText || '').split('\n')[0].trim();
+            const a = c.querySelector('a[href*="/explore/"], a[href*="/discovery/item/"], a.cover');
+            const href = a ? a.getAttribute('href') : '';
+            return {
+              title,
+              noteUrl: href ? (href.startsWith('http') ? href : `https://www.xiaohongshu.com${href}`) : ''
+            };
+          }).filter(n => n.title && n.noteUrl);
+        });
+      }
     }
 
     console.log(`📌 本轮锁定需核验评论的笔记数: ${targetNotes.length} 篇`);
@@ -199,7 +212,10 @@ export async function runAutoReplyBot({ silent = true, maxNotesToCheck = 10 } = 
           }
 
           // 检查该条评论下方是否已经有作者回复过了
-          const hasAuthorReplied = text.includes('作者') && (text.includes('宝子') || text.includes('收到') || text.includes('主y') || text.includes('小窗') || text.includes('滴滴') || text.includes('指路'));
+          const hasAuthorReplied = text.includes('作者') && (
+            text.includes('我也超喜欢') || text.includes('同感') || text.includes('遇到同好') ||
+            text.includes('发我消息') || text.includes('值得细看') || text.includes('宝子') || text.includes('收到')
+          );
 
           const userProfileLink = el.querySelector('a[href*="/user/profile/"]');
           const userProfileHref = userProfileLink ? userProfileLink.getAttribute('href') : '';
