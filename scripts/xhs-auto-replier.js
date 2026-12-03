@@ -97,10 +97,18 @@ export async function runAutoReplyBot({ silent = true, maxNotesToCheck = 10 } = 
   try {
     // 方案 2B：优先访问通知页获取有新评论的笔记链接，不再逐篇遍历主页旧帖
     console.log('🔔 正在访问小红书通知页 (/notification) 检索最新评论...');
-    await page.goto('https://www.xiaohongshu.com/notification', {
-      waitUntil: 'networkidle2',
-      timeout: 30000
-    });
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        await page.goto('https://www.xiaohongshu.com/notification', {
+          waitUntil: 'networkidle2',
+          timeout: 30000
+        });
+        break;
+      } catch (navErr) {
+        if (attempt === 2) throw navErr;
+        await new Promise(r => setTimeout(r, 2000));
+      }
+    }
     await new Promise(r => setTimeout(r, 3500));
 
     // 尝试点击切换到“评论和@”标签页
