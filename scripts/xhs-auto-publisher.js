@@ -204,34 +204,47 @@ export async function publishToXiaohongshu({
         await new Promise(r => setTimeout(r, 6000));
         console.log('✓ 发布响应确认完毕，当前页面:', page.url());
 
-        // 访问前台个人主页抓取最新发布的笔记 ID 与带 xsec_token 的直达链接
+        // 动态访问当前登录账号个人主页抓取最新发布的笔记 ID 与带 xsec_token 的直达链接
         let noteId = null;
         let noteUrl = null;
         try {
-          await page.goto('https://www.xiaohongshu.com/user/profile/67a0997c000000000a03d69e', {
+          await page.goto('https://www.xiaohongshu.com/explore', {
             waitUntil: 'networkidle2',
             timeout: 25000
           });
-          await new Promise(r => setTimeout(r, 3000));
-          const found = await page.evaluate((targetTitle) => {
-            const cards = Array.from(document.querySelectorAll('.note-item, section'));
-            for (const c of cards) {
-              const firstLine = (c.innerText || '').split('\n')[0].trim();
-              const a = c.querySelector('a[href*="/explore/"], a[href*="/discovery/item/"], a.cover');
-              const href = a ? a.getAttribute('href') : '';
-              if (href && (firstLine === targetTitle || firstLine.includes(targetTitle.slice(0, 8)))) {
-                return href;
+          await new Promise(r => setTimeout(r, 2500));
+          const myProfileHref = await page.evaluate(() => {
+            const links = Array.from(document.querySelectorAll('.side-bar a[href*="/user/profile/"], a[href*="/user/profile/"]'));
+            const me = links.find(a => (a.innerText || '').trim() === '我');
+            return me ? me.getAttribute('href') : null;
+          });
+          if (myProfileHref) {
+            const profileUrl = myProfileHref.startsWith('http') ? myProfileHref : `https://www.xiaohongshu.com${myProfileHref}`;
+            await page.goto(profileUrl, {
+              waitUntil: 'networkidle2',
+              timeout: 25000
+            });
+            await new Promise(r => setTimeout(r, 3000));
+            const found = await page.evaluate((targetTitle) => {
+              const cards = Array.from(document.querySelectorAll('.note-item, section'));
+              for (const c of cards) {
+                const firstLine = (c.innerText || '').split('\n')[0].trim();
+                const a = c.querySelector('a[href*="/explore/"], a[href*="/discovery/item/"], a.cover');
+                const href = a ? a.getAttribute('href') : '';
+                if (href && (firstLine === targetTitle || firstLine.includes(targetTitle.slice(0, 8)))) {
+                  return href;
+                }
               }
-            }
-            const firstLink = document.querySelector('.note-item a[href*="/explore/"], .note-item a.cover');
-            return firstLink ? firstLink.getAttribute('href') : null;
-          }, title);
+              const firstLink = document.querySelector('.note-item a[href*="/explore/"], .note-item a.cover');
+              return firstLink ? firstLink.getAttribute('href') : null;
+            }, title);
 
-          if (found) {
-            noteUrl = found.startsWith('http') ? found : `https://www.xiaohongshu.com${found}`;
-            const idMatch = noteUrl.match(/\/(?:explore|item)\/([a-zA-Z0-9]+)/);
-            noteId = idMatch ? idMatch[1] : null;
-            console.log(`📌 已捕获笔记 ID: ${noteId || '未知'} | URL: ${noteUrl}`);
+            if (found) {
+              noteUrl = found.startsWith('http') ? found : `https://www.xiaohongshu.com${found}`;
+              const idMatch = noteUrl.match(/\/(?:explore|item)\/([a-zA-Z0-9]+)/);
+              noteId = idMatch ? idMatch[1] : null;
+              console.log(`📌 已捕获笔记 ID: ${noteId || '未知'} | URL: ${noteUrl}`);
+            }
           }
         } catch (captureErr) {
           console.warn('⚠️ 捕获新发笔记 ID 失败（不影响发布）:', captureErr.message);

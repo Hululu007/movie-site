@@ -159,16 +159,59 @@ export async function seedMatureNotes({ silent = true, maxPerRun = 5 } = {}) {
   await page.setViewport({ width: 1440, height: 900 });
 
   try {
-    // 1. 优先从本地发布记录 xhs_history.json 筛选发布满 10 分钟且未留首评的帖子（方案 1A）
+    // 1. 优先从本地发布记录 xhs_history.json 筛选发布满 10 分钟且未留首评的帖子
     const history = loadHistory();
     const now = Date.now();
-    const pendingFromHistory = history.filter(h => {
-      if (!h.noteUrl) return false;
+    const recentEligible = history.filter(h => {
       const diffMin = (now - new Date(h.publishedAt).getTime()) / (1000 * 60);
       if (diffMin < 10 || diffMin > 48 * 60) return false;
       const keyId = h.noteId || h.postTitle || h.title;
       return !seeded.has(keyId) && !seeded.has(h.postTitle) && !seeded.has(h.title);
     });
+
+    // 若有历史记录缺少 noteUrl，从当前登录账号主页反查补齐
+    if (recentEligible.some(h => !h.noteUrl)) {
+      try {
+        await page.goto('https://www.xiaohongshu.com/explore', { waitUntil: 'networkidle2', timeout: 25000 });
+        await new Promise(r => setTimeout(r, 2500));
+        const myProfileHref = await page.evaluate(() => {
+          const links = Array.from(document.querySelectorAll('.side-bar a[href*="/user/profile/"], a[href*="/user/profile/"]'));
+          const me = links.find(a => (a.innerText || '').trim() === '我');
+          return me ? me.getAttribute('href') : null;
+        });
+        if (myProfileHref) {
+          const profileUrl = myProfileHref.startsWith('http') ? myProfileHref : `https://www.xiaohongshu.com${myProfileHref}`;
+          await page.goto(profileUrl, { waitUntil: 'networkidle2', timeout: 25000 });
+          await new Promise(r => setTimeout(r, 3000));
+          const profileCards = await page.evaluate(() => {
+            return Array.from(document.querySelectorAll('.note-item, section')).map(c => {
+              const title = (c.innerText || '').split('\n')[0].trim();
+              const a = c.querySelector('a[href*="/explore/"], a[href*="/discovery/item/"], a.cover');
+              const href = a ? a.getAttribute('href') : '';
+              return { title, href };
+            }).filter(x => x.title && x.href);
+          });
+          let dirty = false;
+          for (const h of recentEligible) {
+            if (h.noteUrl) continue;
+            const targetTitle = h.postTitle || h.title || '';
+            const matched = profileCards.find(c => c.title === targetTitle || (targetTitle.length >= 6 && c.title.includes(targetTitle.slice(0, 8))));
+            if (matched) {
+              h.noteUrl = matched.href.startsWith('http') ? matched.href : `https://www.xiaohongshu.com${matched.href}`;
+              h.noteId = h.noteUrl.match(/\/(?:explore|item)\/([a-zA-Z0-9]+)/)?.[1] || h.noteId;
+              dirty = true;
+            }
+          }
+          if (dirty) {
+            fs.writeFileSync(HISTORY_FILE, JSON.stringify(history, null, 2), 'utf-8');
+          }
+        }
+      } catch (backfillErr) {
+        console.warn('⚠️ 反查主页笔记链接失败:', backfillErr.message);
+      }
+    }
+
+    const pendingFromHistory = recentEligible.filter(h => Boolean(h.noteUrl));
 
     console.log(`📌 从本地发布库匹配到发布满 10 分钟且待留首评笔记: ${pendingFromHistory.length} 篇`);
     let seededCount = 0;

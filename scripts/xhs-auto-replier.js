@@ -5,7 +5,6 @@ import { getMovies } from '../src/lib/db.js';
 
 const CHROME_PATH = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const USER_DATA_DIR = 'C:/Users/dy776/.gemini/antigravity/scratch/xhs_chrome_profile';
-const AUTHOR_PROFILE_ID = '67a0997c000000000a03d69e';
 const PROCESSED_USERS_FILE = path.resolve('xhs_replied_users.json');
 
 // 触发回复的意图关键词库（精准覆盖扣1、怎么看、在哪看、求资源等互动表达）
