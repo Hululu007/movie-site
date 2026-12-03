@@ -51,10 +51,18 @@ export async function publishToXiaohongshu({
 
   console.log('🌐 正在访问小红书创作者服务平台发布页...');
   try {
-    await page.goto('https://creator.xiaohongshu.com/publish/publish?source=official', {
-      waitUntil: 'domcontentloaded',
-      timeout: 30000
-    });
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        await page.goto('https://creator.xiaohongshu.com/publish/publish?source=official', {
+          waitUntil: 'domcontentloaded',
+          timeout: 30000
+        });
+        break;
+      } catch (navErr) {
+        if (attempt === 2) throw navErr;
+        await new Promise(r => setTimeout(r, 2000));
+      }
+    }
 
     // 等待页面异步鉴权与路由跳转稳定
     await new Promise(r => setTimeout(r, 3000));
