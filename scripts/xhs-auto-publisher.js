@@ -80,8 +80,12 @@ export async function publishToXiaohongshu({
       await new Promise(r => setTimeout(r, 3000));
     }
 
-    // 1.5 确保切换至【上传图文】Tab
+    // 1.5 等待发布页 SPA 渲染完成并切换至【上传图文】Tab
     console.log('🔄 正在切换至【上传图文】模块...');
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.creator-tab, span.title, div, span')).some(t => t.innerText && t.innerText.trim() === '上传图文'),
+      { timeout: 25000 }
+    );
     await page.evaluate(() => {
       const tabs = Array.from(document.querySelectorAll('.creator-tab, span.title, div, span'));
       for (const t of tabs) {
@@ -92,11 +96,11 @@ export async function publishToXiaohongshu({
       }
       return false;
     });
-    await new Promise(r => setTimeout(r, 2000));
+    await new Promise(r => setTimeout(r, 2500));
 
     console.log('📤 正在上传 3:4 高清视觉封面图...');
-    // 等待上传 input
-    const fileInput = await page.waitForSelector('input[type="file"]', { timeout: 20000 });
+    // 等待图文上传 input（避免落到视频上传框）
+    const fileInput = await page.waitForSelector('input[type="file"][accept*="image"], input[type="file"]', { timeout: 20000 });
     await fileInput.uploadFile(imagePath);
     console.log('✓ 图片文件已注入上传队列，等待渲染完成...');
     await new Promise(r => setTimeout(r, 6000));
@@ -111,7 +115,7 @@ export async function publishToXiaohongshu({
     // 2. 填写笔记标题（严格限制 20 字符以内）
     const safeTitle = title.length > 20 ? title.slice(0, 20) : title;
     console.log(`✍️ 正在自动填写笔记标题 ("${safeTitle}")...`);
-    const titleInput = await page.waitForSelector('input[placeholder*="填写标题"]', { timeout: 15000 });
+    const titleInput = await page.waitForSelector('input[placeholder*="填写标题"]', { timeout: 30000 });
     await titleInput.click();
     // 清空可能存在的文本
     await page.keyboard.down('Control');
