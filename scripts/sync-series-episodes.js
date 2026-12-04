@@ -14,6 +14,7 @@ import {
   countQuarkVideosDetailed
 } from './auto-harvester.js';
 import { searchCmsStream } from './online-play-monitor.js';
+import { checkDriveCapacity } from './drive-client.js';
 
 const TMDB_API_KEY = process.env.TMDB_API_KEY || 'fc3786eb5ea9d4b8c8b09cc89df373b4';
 
@@ -185,12 +186,13 @@ export async function getSeriesAirStatus(title, { year, currentEpisode = 1, tota
 /**
  * 电视剧/综艺每日追更自愈与集数递增服务 (TMDB排期为主 + CMS切片兜底)
  */
-export async function syncOngoingSeriesEpisodes({ all = false } = {}) {
+export async function syncOngoingSeriesEpisodes({ all = false, batchLimit = 25, maxDurationMs = 8 * 60 * 1000 } = {}) {
   console.log('===============================================================');
-  console.log(`📺【电视剧/综艺连载集数追踪与完结同步引擎启动】${all ? '(全量模式)' : '(增量巡检)'}`);
+  console.log(`📺【电视剧/综艺连载集数追踪与完结同步引擎启动】${all ? '(全量模式)' : `(增量巡检 · 上限 ${batchLimit} 部 / ${Math.round(maxDurationMs / 60000)} 分钟)`}`);
   console.log('===============================================================');
 
   const pool = getDbPool();
+  const startTime = Date.now();
 
   const cnCountries = `'CN', '中国', '中国大陆', '华语', 'HK', 'TW', '中国香港', '中国台湾'`;
   const query = all ? `
@@ -214,15 +216,26 @@ export async function syncOngoingSeriesEpisodes({ all = false } = {}) {
       )
     ORDER BY
       CASE WHEN country IN (${cnCountries}) THEN 0 ELSE 1 END ASC,
+      CASE WHEN year >= 2026 THEN 0 ELSE 1 END ASC,
+      last_episode_updated_at ASC NULLS FIRST,
       year DESC, id DESC
+    LIMIT $1
   `;
 
-  const res = await pool.query(query);
+  const res = all ? await pool.query(query) : await pool.query(query, [batchLimit]);
   const candidateList = res.rows;
 
-  // 0. 读取管理员后台转存控制开关
+  // 0. 读取管理员后台转存控制开关与夸克容量水位
   const transferSettings = await getTransferSettings();
-  console.log(`⚙️ [转存配置] 电视剧自动追更网盘转存: 夸克=${transferSettings.quark ? '🟢 开启' : '🔴 关闭'} | UC=${transferSettings.uc ? '🟢 开启' : '🔴 关闭'}`);
+  let quarkCapacityFull = false;
+  if (transferSettings.quark) {
+    const cap = await checkDriveCapacity('quark');
+    if (cap.ok && cap.isFull) {
+      quarkCapacityFull = true;
+      console.warn(`⚠️ [夸克追更跳过] 夸克剩余空间仅 ${cap.freeGb} GB (< 15GB)，本轮仅更新集数状态，跳过夸克网盘重抓。`);
+    }
+  }
+  console.log(`⚙️ [转存配置] 电视剧自动追更网盘转存: 夸克=${transferSettings.quark ? (quarkCapacityFull ? '🟡 满盘跳过' : '🟢 开启') : '🔴 关闭'} | UC=${transferSettings.uc ? '🟢 开启' : '🔴 关闭'}`);
 
   if (candidateList.length === 0) {
     console.log('🟢 当前片库中暂无待同步集数的剧集，全部已完结或处于最新状态。');
@@ -240,6 +253,10 @@ export async function syncOngoingSeriesEpisodes({ all = false } = {}) {
   const updatedItems = [];
 
   for (let i = 0; i < candidateList.length; i++) {
+    if (!all && Date.now() - startTime >= maxDurationMs) {
+      console.log(`⏱️ [时间熔断] 连载追更已运行 ${Math.round((Date.now() - startTime) / 1000)} 秒，安全结束本轮并留待下轮继续，确保后续 TG 推送与构建准时完成。`);
+      break;
+    }
     const s = candidateList[i];
     console.log(`\n🔍 [${i + 1}/${candidateList.length}] 正在核验《${s.title}》官方排期与切片状态...`);
 
@@ -271,7 +288,7 @@ export async function syncOngoingSeriesEpisodes({ all = false } = {}) {
         if (curCheck.ok) physicalQuarkCount = curCheck.count;
       }
 
-      const needsQuarkCatchup = transferSettings.quark && (!s.share_link || physicalQuarkCount < expectedEp);
+      const needsQuarkCatchup = transferSettings.quark && !quarkCapacityFull && (!s.share_link || physicalQuarkCount < expectedEp);
       const hasNewEpisodes = expectedEp > oldCur;
 
       // 如果连载剧集发现了新集数或网盘物理资源滞后
@@ -283,7 +300,7 @@ export async function syncOngoingSeriesEpisodes({ all = false } = {}) {
         // -------------------------------------------------------------
         // 【夸克网盘追更】：优先全网检索更全的夸克剧集资源包秒存
         // -------------------------------------------------------------
-        if (transferSettings.quark) {
+        if (transferSettings.quark && !quarkCapacityFull) {
           try {
             console.log(`  🔍 [夸克追更] 正在全网检索《${s.title}》最新夸克分享...`);
             const quarkShares = await searchQuarkShares(s.title);
