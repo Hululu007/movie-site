@@ -179,14 +179,24 @@ async function selectBatchMovies(count) {
   const pool = getDbPool();
   const history = loadHistory();
 
-  // 查询所有带网盘资源的影视
-  const res = await pool.query(`
-    SELECT * FROM resources 
-    WHERE (share_link IS NOT NULL OR share_link_uc IS NOT NULL)
-      AND has_metadata = true
-      AND poster_url IS NOT NULL
-    ORDER BY created_at DESC, score DESC
-  `);
+  // 查询所有带网盘资源的影视（内置 3 次瞬断重试，防止 Supabase pooler 偶发断开）
+  let res;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      res = await pool.query(`
+        SELECT * FROM resources 
+        WHERE (share_link IS NOT NULL OR share_link_uc IS NOT NULL)
+          AND has_metadata = true
+          AND poster_url IS NOT NULL
+        ORDER BY created_at DESC, score DESC
+      `);
+      break;
+    } catch (dbErr) {
+      if (attempt === 3) throw dbErr;
+      console.warn(`⚠️ 第 ${attempt} 次查询数据库瞬断 (${dbErr.message})，${attempt * 2}秒后重试...`);
+      await new Promise(r => setTimeout(r, attempt * 2000));
+    }
+  }
 
   const allMovies = res.rows;
   if (allMovies.length === 0) {
