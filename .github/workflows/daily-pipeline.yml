@@ -1,7 +1,7 @@
 name: 🎬 Daily Media Automation Pipeline
 
 on:
-  # 统一由 Cloudflare 全球边缘 Worker 独家高优先级准点调度 (北京时间 08:30 / 12:00 / 20:30 / 23:00)
+  # 统一由 Cloudflare 全球边缘 Worker 独家高优先级准点调度 (每天北京时间 20:30)
   workflow_dispatch: # 支持 Cloudflare API 与 GitHub 网页端一键实时触发
 
 concurrency:
