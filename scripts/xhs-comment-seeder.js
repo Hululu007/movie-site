@@ -169,8 +169,8 @@ export async function seedMatureNotes({ silent = true, maxPerRun = 5 } = {}) {
       return !seeded.has(keyId) && !seeded.has(h.postTitle) && !seeded.has(h.title);
     });
 
-    // 若有历史记录缺少 noteUrl，从当前登录账号主页反查补齐
-    if (recentEligible.some(h => !h.noteUrl)) {
+    // 若有历史记录缺少带 xsec_token 的直达链接，从当前登录账号主页反查补齐
+    if (recentEligible.some(h => !h.noteUrl || !h.noteUrl.includes('xsec_token='))) {
       try {
         await page.goto('https://www.xiaohongshu.com/explore', { waitUntil: 'networkidle2', timeout: 25000 });
         await new Promise(r => setTimeout(r, 2500));
@@ -186,19 +186,19 @@ export async function seedMatureNotes({ silent = true, maxPerRun = 5 } = {}) {
           const profileCards = await page.evaluate(() => {
             return Array.from(document.querySelectorAll('.note-item, section')).map(c => {
               const title = (c.innerText || '').split('\n')[0].trim();
-              const a = c.querySelector('a[href*="/explore/"], a[href*="/discovery/item/"], a.cover');
+              const a = c.querySelector('a.cover[href*="xsec_token="], a.title[href*="xsec_token="], a[href*="xsec_token="], a.cover');
               const href = a ? a.getAttribute('href') : '';
               return { title, href };
             }).filter(x => x.title && x.href);
           });
           let dirty = false;
           for (const h of recentEligible) {
-            if (h.noteUrl) continue;
+            if (h.noteUrl && h.noteUrl.includes('xsec_token=')) continue;
             const targetTitle = h.postTitle || h.title || '';
             const matched = profileCards.find(c => c.title === targetTitle || (targetTitle.length >= 6 && c.title.includes(targetTitle.slice(0, 8))));
             if (matched) {
               h.noteUrl = matched.href.startsWith('http') ? matched.href : `https://www.xiaohongshu.com${matched.href}`;
-              h.noteId = h.noteUrl.match(/\/(?:explore|item)\/([a-zA-Z0-9]+)/)?.[1] || h.noteId;
+              h.noteId = h.noteUrl.match(/\/([a-f0-9]{24})(?:\?|$)/i)?.[1] || h.noteUrl.match(/\/(?:explore|item)\/([a-zA-Z0-9]+)/)?.[1] || h.noteId;
               dirty = true;
             }
           }
