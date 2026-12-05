@@ -37,40 +37,28 @@ const CATEGORY_REVERSE_MAP = {
   '纪录片': 5
 };
 
-let CACHED_ID_MAP = null;
-let CACHED_UUID_MAP = null;
-let LAST_MAP_FETCH = 0;
+// 归一化播放地址：去掉协议、尾斜杠与 /index.m3u8 后缀，用于同一集短链/长链去重
+function normalizePlayUrl(url) {
+  if (!url) return '';
+  return String(url)
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/index\.m3u8$/i, '')
+    .replace(/\/+$/, '')
+    .toLowerCase();
+}
 
-async function getOrInitIdMaps(apiKey) {
-  const now = Date.now();
-  if (CACHED_ID_MAP && CACHED_UUID_MAP && (now - LAST_MAP_FETCH < 3600000)) {
-    return { idToUuid: CACHED_ID_MAP, uuidToId: CACHED_UUID_MAP };
+// 按归一化地址去重，优先保留带 .m3u8 后缀的可播长链
+function dedupeEpisodes(episodes) {
+  const seen = new Map();
+  for (const ep of episodes) {
+    if (!ep || !ep.url) continue;
+    const key = normalizePlayUrl(ep.url);
+    if (!key) continue;
+    const existing = seen.get(key);
+    const preferLong = /\.m3u8/i.test(ep.url) && !(existing && /\.m3u8/i.test(existing.url));
+    if (!existing || preferLong) seen.set(key, ep);
   }
-
-  try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/resources?select=id&has_metadata=eq.true&or=(share_link.not.is.null,share_link_uc.not.is.null,online_play_url.not.is.null)&order=created_at.asc&limit=2000`, {
-      headers: {
-        'apikey': apiKey,
-        'Authorization': `Bearer ${apiKey}`
-      }
-    });
-    if (res.ok) {
-      const rows = await res.json();
-      const idToUuid = {};
-      const uuidToId = {};
-      rows.forEach((r, idx) => {
-        const numId = idx + 1;
-        idToUuid[numId] = r.id;
-        uuidToId[r.id] = numId;
-      });
-      CACHED_ID_MAP = idToUuid;
-      CACHED_UUID_MAP = uuidToId;
-      LAST_MAP_FETCH = now;
-      return { idToUuid, uuidToId };
-    }
-  } catch (_) {}
-
-  return { idToUuid: CACHED_ID_MAP || {}, uuidToId: CACHED_UUID_MAP || {} };
+  return [...seen.values()];
 }
 
 export async function onRequestOptions() {
@@ -98,25 +86,23 @@ export async function onRequest(context) {
     const offset = (pg - 1) * limit;
 
     const apiKey = context.env?.SUPABASE_ANON_KEY || SUPABASE_KEY;
-    const { idToUuid, uuidToId } = await getOrInitIdMaps(apiKey);
 
     // 基础查询字段
     let queryUrl = `${SUPABASE_URL}/rest/v1/resources?select=id,title,category,poster_url,year,score,actors,intro,country,is_finished,current_episode,total_episodes,share_link,share_link_uc,online_play_url,play_sources,created_at&has_metadata=eq.true`;
 
-    if (ids) {
-      const idList = ids.split(',').map(s => s.trim()).filter(Boolean);
-      const uuidList = idList.map(item => {
-        if (/^\d+$/.test(item)) {
-          return idToUuid[parseInt(item, 10)] || null;
-        }
-        return item;
-      }).filter(Boolean);
+    const idList = ids ? ids.split(',').map(s => s.trim()).filter(Boolean) : [];
 
-      if (uuidList.length === 1) {
-        queryUrl += `&id=eq.${uuidList[0]}`;
-      } else if (uuidList.length > 1) {
-        queryUrl += `&id=in.(${uuidList.join(',')})`;
-      }
+    // 详情标识为空/非法时直接返回空列表，绝不退回全量列表（避免张冠李戴到默认首条）
+    if (ids && idList.length === 0) {
+      return new Response(JSON.stringify({
+        code: 1, msg: '数据列表', page: pg, pagecount: 1, limit: String(limit), total: 0, list: [], class: CATEGORIES, filters: {}
+      }), { status: 200, headers: CORS_HEADERS });
+    }
+
+    if (idList.length === 1) {
+      queryUrl += `&id=eq.${encodeURIComponent(idList[0])}`;
+    } else if (idList.length > 1) {
+      queryUrl += `&id=in.(${idList.map(encodeURIComponent).join(',')})`;
     } else if (wd) {
       queryUrl += `&or=(title.ilike.*${encodeURIComponent(wd)}*,actors.ilike.*${encodeURIComponent(wd)}*)`;
     } else if (t) {
@@ -198,7 +184,7 @@ export async function onRequest(context) {
         if (Array.isArray(item.play_sources)) {
           const m3u8Source = item.play_sources.find(s => s && s.type === 'm3u8' && Array.isArray(s.episodes) && s.episodes.length > 0);
           if (m3u8Source) {
-            m3u8Episodes = m3u8Source.episodes.filter(ep => ep && ep.url && /\.m3u8/i.test(ep.url));
+            m3u8Episodes = dedupeEpisodes(m3u8Source.episodes.filter(ep => ep && ep.url && /\.m3u8/i.test(ep.url)));
           }
         }
         if (m3u8Episodes.length === 0 && item.online_play_url && /\.m3u8/i.test(item.online_play_url)) {
@@ -220,7 +206,8 @@ export async function onRequest(context) {
       }
 
       return {
-        vod_id: uuidToId[item.id] || 1,
+        vod_id: item.id,
+        id: item.id,
         vod_name: item.title,
         type_id: typeId,
         type_name: typeName,
