@@ -83,7 +83,9 @@ export async function searchCmsStream(title, year = null) {
           return Math.abs(parseInt(it.vod_year) - year) <= 1;
         }
         return true;
-      }) || list[0];
+      });
+      // 匹配不到片名时绝不兜底取列表首条，避免把站点推荐片/占位流错挂到其他影片
+      if (!matched) continue;
 
       const parsed = parseVodSources(matched);
       if (parsed && parsed.primaryUrl) {
