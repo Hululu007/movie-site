@@ -428,7 +428,7 @@ const playSources: PlaySource[] = Array.isArray(movie.play_sources)
                 <svg class="w-4 h-4 fill-current text-indigo-400 group-hover:scale-110 transition-transform" viewBox="0 0 24 24">
                   <path d="M8 5v14l11-7z"/>
                 </svg>
-                <span>▶ {(movie.share_link || movie.share_link_uc) ? '1080P 网页轻量试看（前6分钟体验 · 零广告）' : '1080P 网页轻量预览（适合小屏/省流量 · 零广告试看）'}</span>
+                <span>▶ {(movie.share_link || movie.share_link_uc) ? (isTvShow ? '1080P 在线播放（前2集免费完整看 · 零广告）' : '1080P 网页轻量试看（前20%体验 · 零广告）') : '1080P 网页轻量预览（适合小屏/省流量 · 零广告试看）'}</span>
               </a>
             </div>
           )}
@@ -475,14 +475,14 @@ const playSources: PlaySource[] = Array.isArray(movie.play_sources)
               <h2 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
                 <span>在线免流播放</span>
                 <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-medium">
-                  {(movie.share_link || movie.share_link_uc) ? '限时试看6分钟 · 无删减全片请转存网盘' : '1080P原画 · 零广告切片 · 支持倍速'}
+                  {(movie.share_link || movie.share_link_uc) ? (isTvShow ? '前2集免费完整看 · 全集请转存网盘' : '限时试看前20% · 无删减全片请转存网盘') : '1080P原画 · 零广告切片 · 支持倍速'}
                 </span>
               </h2>
             </div>
           </div>
           <div class="flex items-center gap-2 text-xs text-slate-400">
             <span id="currentEpisodeBadge" class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-300">
-              正在播放：{playSources[0]?.episodes?.[0]?.name || '正片'} {(movie.share_link || movie.share_link_uc) ? '(试看6分钟)' : ''}
+              正在播放：{playSources[0]?.episodes?.[0]?.name || '正片'} {(movie.share_link || movie.share_link_uc) ? (isTvShow ? '(前2集完整看)' : '(试看前20%)') : ''}
             </span>
             <button id="reloadPlayerBtn" class="text-xs text-indigo-400 hover:text-indigo-300 underline cursor-pointer">
               刷新播放
@@ -499,6 +499,7 @@ const playSources: PlaySource[] = Array.isArray(movie.play_sources)
             data-poster={movie.poster_url || ''}
             data-has-drive={(movie.share_link || movie.share_link_uc) ? 'true' : 'false'}
             data-is-tv={isTvShow ? 'true' : 'false'}
+            data-id={movie.id}
             data-title={movie.title}
           ></div>
           <div id="playerLoadingNotice" class="absolute inset-0 bg-slate-950/80 flex flex-col items-center justify-center text-slate-400 text-sm gap-3 z-10 transition-opacity">
@@ -510,7 +511,7 @@ const playSources: PlaySource[] = Array.isArray(movie.play_sources)
           <div class="absolute top-3 right-3 z-20 pointer-events-auto hidden sm:flex items-center gap-2">
             <div class="px-2.5 py-1 rounded-lg bg-black/60 backdrop-blur-md border border-white/10 text-amber-300 text-[11px] font-medium flex items-center gap-1.5 shadow-lg">
               <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
-              <span>{(movie.share_link || movie.share_link_uc) ? '限时试看 6 分钟' : '1080P 网页预览'}</span>
+              <span>{(movie.share_link || movie.share_link_uc) ? (isTvShow ? '前2集免费完整看' : '限时试看前 20%') : '1080P 网页预览'}</span>
             </div>
             {(movie.share_link || movie.share_link_uc) && (
               <a 
@@ -592,7 +593,7 @@ const playSources: PlaySource[] = Array.isArray(movie.play_sources)
                   🎬 本片精彩试看已结束 · 解锁完整版
                 </h3>
                 <p id="cutoffOverlaySub" class="text-xs text-orange-400 font-bold">
-                  网页轻量预览仅支持前 6 分钟试看
+                  {isTvShow ? '第 3 集及后续剧集已全部打包在网盘，转存即可解锁畅看' : '网页轻量预览仅支持试看前 20%'}
                 </p>
               </div>
 
@@ -641,12 +642,12 @@ const playSources: PlaySource[] = Array.isArray(movie.play_sources)
           <div class="space-y-3 pt-2">
             <div class="flex items-center justify-between text-xs text-slate-400">
               <span class="font-semibold text-slate-200">剧集与线路切换（共 {playSources[0].episodes.length} 集/线）：</span>
-              <span class="text-slate-500">{(movie.share_link || movie.share_link_uc) ? '第1集免费试看 · 后续剧集请转存' : '点击自动切换播放'}</span>
+              <span class="text-slate-500">{(movie.share_link || movie.share_link_uc) ? (isTvShow ? '前2集免费完整看 · 后续剧集请转存' : '点击自动切换播放') : '点击自动切换播放'}</span>
             </div>
             <div class="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10 gap-2 max-h-52 overflow-y-auto pr-1">
               {playSources[0].episodes.map((ep, idx) => {
                 const hasDrive = Boolean(movie.share_link || movie.share_link_uc);
-                const isLocked = hasDrive && idx > 0;
+                const isLocked = hasDrive && (isTvShow ? idx > 1 : idx > 0);
                 return (
                   <button 
                     type="button"
@@ -1000,6 +1001,10 @@ const playSources: PlaySource[] = Array.isArray(movie.play_sources)
           const initialUrl = playerEl.dataset.url;
           const initialPoster = playerEl.dataset.poster;
           const hasDriveLinks = playerEl.dataset.hasDrive === 'true';
+          const isTvShow = playerEl.dataset.isTv === 'true';
+          const resourceId = playerEl.dataset.id || '';
+          const resourceTitle = playerEl.dataset.title || '';
+          const applyTimeCutoff = hasDriveLinks && !isTvShow;
           const loadingNotice = document.getElementById('playerLoadingNotice');
           const badge = document.getElementById('currentEpisodeBadge');
           const pauseOverlay = document.getElementById('playerPauseOverlay');
@@ -1008,17 +1013,45 @@ const playSources: PlaySource[] = Array.isArray(movie.play_sources)
           const cutoffSub = document.getElementById('cutoffOverlaySub');
           const resumeBtn = document.getElementById('resumePlayBtn');
 
-          const PREVIEW_LIMIT = 360; // 6 分钟试看限制（秒）
+          const PREVIEW_RATIO = 0.20; // 单片试看比例：完整视频的 20%
           let isCutoffActive = false;
           let art = null;
+          let watchedMs = 0;
+          let watchStartMs = 0;
+
+          function flushWatchTime() {
+            const now = Date.now();
+            if (watchStartMs) {
+              watchedMs += now - watchStartMs;
+              watchStartMs = 0;
+            }
+            const sec = Math.round(watchedMs / 1000);
+            if (sec >= 1 && typeof window.starlightTrack === 'function') {
+              watchedMs = 0;
+              window.starlightTrack('video_watch', {
+                resourceId,
+                resourceTitle,
+                durationSec: sec
+              });
+            }
+          }
+
+          window.addEventListener('pagehide', flushWatchTime);
+
+          function getPreviewLimitSec() {
+            if (!art || !art.duration || !isFinite(art.duration) || art.duration <= 0) return null;
+            return Math.max(30, Math.floor(art.duration * PREVIEW_RATIO));
+          }
 
           function triggerCutoff(titleText, subText) {
             isCutoffActive = true;
+            flushWatchTime();
             if (art) {
               try {
                 art.pause();
-                if (art.currentTime > PREVIEW_LIMIT) {
-                  art.currentTime = PREVIEW_LIMIT;
+                const limitSec = getPreviewLimitSec();
+                if (applyTimeCutoff && limitSec !== null && art.currentTime > limitSec) {
+                  art.currentTime = limitSec;
                 }
               } catch (_) {}
             }
@@ -1097,23 +1130,21 @@ const playSources: PlaySource[] = Array.isArray(movie.play_sources)
               if (loadingNotice) loadingNotice.classList.add('hidden');
             });
 
-            // ⏱️ 核心转化机制：试看 6 分钟强制截断拦截
-            if (hasDriveLinks) {
-              art.on('video:timeupdate', () => {
-                if (art.currentTime >= PREVIEW_LIMIT) {
-                  triggerCutoff('🎬 本片精彩试看已结束 · 解锁完整版', '网页轻量预览仅支持前 6 分钟试看');
+            // ⏱️ 核心转化机制：单片试看完整视频的 20% 强制截断（剧集前 2 集不锁定）
+            if (applyTimeCutoff) {
+              const checkRatioCutoff = () => {
+                const limitSec = getPreviewLimitSec();
+                if (limitSec !== null && art.currentTime >= limitSec) {
+                  triggerCutoff('🎬 本片精彩试看已结束 · 解锁完整版', '网页轻量预览仅支持试看前 20%');
                 }
-              });
-
-              art.on('video:seeked', () => {
-                if (art.currentTime >= PREVIEW_LIMIT) {
-                  triggerCutoff('🎬 本片精彩试看已结束 · 解锁完整版', '网页轻量预览仅支持前 6 分钟试看');
-                }
-              });
+              };
+              art.on('video:timeupdate', checkRatioCutoff);
+              art.on('video:seeked', checkRatioCutoff);
             }
 
-            // 监听暂停与播放事件
+            // 监听暂停与播放事件（同步统计真实观影时长）
             art.on('pause', () => {
+              flushWatchTime();
               if (!isCutoffActive && pauseOverlay) {
                 pauseOverlay.classList.remove('hidden');
               }
@@ -1125,11 +1156,13 @@ const playSources: PlaySource[] = Array.isArray(movie.play_sources)
                 if (cutoffOverlay) cutoffOverlay.classList.remove('hidden');
                 return;
               }
+              if (!watchStartMs) watchStartMs = Date.now();
               if (pauseOverlay) pauseOverlay.classList.add('hidden');
             });
 
             art.on('video:ended', () => {
-              if (hasDriveLinks) {
+              flushWatchTime();
+              if (applyTimeCutoff) {
                 triggerCutoff('🎬 本片精彩试看已结束 · 解锁完整版', '无删减 4K 完整版已就绪，转存后畅享全片');
               } else if (pauseOverlay) {
                 pauseOverlay.classList.remove('hidden');
@@ -1149,7 +1182,7 @@ const playSources: PlaySource[] = Array.isArray(movie.play_sources)
             initPlayer(initialUrl);
           }
 
-          // 选集切换（第 1 集试看，第 2 集及后续分集必须转存网盘）
+          // 选集切换（剧集前 2 集免费完整看，第 3 集及后续分集需转存网盘）
           const episodeBtns = document.querySelectorAll('.episode-play-btn');
           episodeBtns.forEach(btn => {
             btn.addEventListener('click', () => {
@@ -1158,11 +1191,12 @@ const playSources: PlaySource[] = Array.isArray(movie.play_sources)
               const newUrl = btn.getAttribute('data-url');
 
               if (isLocked) {
-                triggerCutoff(`🔒 解锁 ${newName} 及后续全集`, '第 2 集及后续剧集已全部打包在网盘，转存即可解锁畅看');
+                triggerCutoff(`🔒 解锁 ${newName} 及后续全集`, '第 3 集及后续剧集已全部打包在网盘，转存即可解锁畅看');
                 return;
               }
 
-              // 第 1 集正常切换试看
+              flushWatchTime();
+              // 前 2 集正常切换完整播放
               isCutoffActive = false;
               if (cutoffOverlay) cutoffOverlay.classList.add('hidden');
               if (pauseOverlay) pauseOverlay.classList.add('hidden');
@@ -1174,7 +1208,7 @@ const playSources: PlaySource[] = Array.isArray(movie.play_sources)
               btn.classList.add('bg-indigo-600', 'text-white', 'border-indigo-500', 'shadow-md', 'shadow-indigo-600/30', 'font-bold');
               btn.classList.remove('bg-slate-800/80', 'text-slate-300', 'border-slate-700/60');
 
-              if (badge) badge.textContent = '正在播放：' + newName + (hasDriveLinks ? ' (试看6分钟)' : '');
+              if (badge) badge.textContent = '正在播放：' + newName + (hasDriveLinks ? (isTvShow ? ' (前2集完整看)' : ' (试看前20%)') : '');
               if (loadingNotice) loadingNotice.classList.remove('hidden');
 
               initPlayer(newUrl);
@@ -1212,7 +1246,7 @@ const playSources: PlaySource[] = Array.isArray(movie.play_sources)
           <svg class="w-4 h-4 text-indigo-400 fill-current" viewBox="0 0 24 24">
             <path d="M8 5v14l11-7z"/>
           </svg>
-          <span class="text-[9px] text-slate-300">{(movie.share_link || movie.share_link_uc) ? '试看6分' : '试看'}</span>
+          <span class="text-[9px] text-slate-300">{(movie.share_link || movie.share_link_uc) ? (isTvShow ? '前2集免费' : '试看20%') : '试看'}</span>
         </a>
       )}
       {movie.share_link && (

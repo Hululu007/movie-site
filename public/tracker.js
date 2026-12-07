@@ -173,7 +173,8 @@
         screen: (screen.width || 0) + 'x' + (screen.height || 0),
         lang: navigator.language || '',
         is_bot: detectBot(),
-        ts_client: new Date(ts).toISOString()
+        ts_client: new Date(ts).toISOString(),
+        duration_sec: extra.durationSec != null ? Math.max(0, Math.min(86400, Math.round(Number(extra.durationSec) || 0))) : null
       };
 
       if (eventType === 'page_view' && isDuplicate('pv:' + location.pathname + location.search)) return;
@@ -189,6 +190,32 @@
   else document.addEventListener('DOMContentLoaded', function () { sendTrack('page_view'); }, { once: true });
 
   window.addEventListener('load', function () { setTimeout(flushQueue, 1200); }, { once: true });
+
+  /* ---------- 站内活跃停留时长（仅累计前台可见秒数，离开时补发 page_leave） ---------- */
+  var activeMs = 0;
+  var visibleSince = (document.visibilityState === 'visible') ? Date.now() : 0;
+  var leaveSent = false;
+
+  document.addEventListener('visibilitychange', function () {
+    var now = Date.now();
+    if (document.visibilityState === 'hidden') {
+      if (visibleSince) { activeMs += now - visibleSince; visibleSince = 0; }
+    } else {
+      if (!visibleSince) visibleSince = now;
+    }
+  });
+
+  function sendPageLeave() {
+    if (leaveSent) return;
+    leaveSent = true;
+    var now = Date.now();
+    if (visibleSince) { activeMs += now - visibleSince; visibleSince = 0; }
+    var sec = Math.round(activeMs / 1000);
+    if (sec >= 1) {
+      sendTrack('page_leave', { durationSec: sec });
+    }
+  }
+  window.addEventListener('pagehide', sendPageLeave);
 
   document.addEventListener('click', function (ev) {
     try {

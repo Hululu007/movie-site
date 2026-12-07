@@ -39,6 +39,7 @@ export async function onRequestPost(context) {
       lang = '',
       is_bot = false,
       ts_client = null,
+      duration_sec = null,
       page_url = '',
       referrer = ''
     } = body;
@@ -76,6 +77,10 @@ export async function onRequestPost(context) {
       location
     };
 
+    const safeDuration = (duration_sec !== null && duration_sec !== undefined && Number.isFinite(Number(duration_sec)))
+      ? Math.max(0, Math.min(86400, Math.round(Number(duration_sec))))
+      : null;
+
     const extended = {
       ...base,
       event_id: event_id ? String(event_id).slice(0, 128) : null,
@@ -85,7 +90,8 @@ export async function onRequestPost(context) {
       screen: screen || null,
       lang: lang || null,
       is_bot: !!is_bot,
-      ts_client: ts_client || null
+      ts_client: ts_client || null,
+      duration_sec: safeDuration
     };
 
     const key = context.env.SUPABASE_ANON_KEY || SUPABASE_KEY;

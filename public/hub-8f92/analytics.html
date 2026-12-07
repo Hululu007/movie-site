@@ -104,7 +104,7 @@
   var BASE = 'https://oncktqesgpjsilngtcok.supabase.co/rest/v1/analytics_events';
   var KEY  = 'sb_publishable_pQLb1OOxod2ibn_i1QqoJg_lt9FZPTH';
   var F_BASE = 'event_type,created_at,visitor_id,ip,location,device,resource_id,resource_title';
-  var F_EXT  = F_BASE + ',session_id,binding,is_bot';
+  var F_EXT  = F_BASE + ',session_id,binding,is_bot,duration_sec';
   var state = { days: 7, includeBot: false, chart: null, uid: '', rows: [], extended: false, capped: false };
   var DAY = 86400000;
 
@@ -123,6 +123,13 @@
   function fmtTime(iso) {
     if (!iso) return '—';
     return new Date(iso).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+  function fmtDur(sec) {
+    if (!sec || sec <= 0) return '—';
+    sec = Math.round(sec);
+    if (sec < 60) return sec + '秒';
+    var m = Math.floor(sec / 60), s = sec % 60;
+    return m + '分' + (s ? s + '秒' : '');
   }
 
   /* ---------------- 数据拉取 ---------------- */
@@ -195,7 +202,8 @@
     var uvSet = {}, sessions = {}, oneHit = {};
     var s = { pv: 0, quark: 0, uc: 0, plays: 0, detail_pv: 0, unbound_pv: 0, bind_list: 0,
               rows: win.length, null_visitor: 0, null_ip: 0, null_both: 0, bot: 0,
-              unbound_converts: 0, no_session: 0, legacy: 0, dup: 0, dupMap: {} };
+              unbound_converts: 0, no_session: 0, legacy: 0, dup: 0, dupMap: {},
+              dwellSec: 0, dwellCnt: 0, watchSec: 0, watchCnt: 0 };
     win.forEach(function (r) {
       var uid = r.visitor_id || (r.ip ? 'ip_' + r.ip : '');
       if (uid) uvSet[uid] = 1;
@@ -210,6 +218,8 @@
       else if (r.event_type === 'click_quark') s.quark += 1;
       else if (r.event_type === 'click_uc') s.uc += 1;
       else if (r.event_type === 'click_play') s.plays += 1;
+      else if (r.event_type === 'page_leave' && r.duration_sec > 0) { s.dwellSec += r.duration_sec; s.dwellCnt += 1; }
+      else if (r.event_type === 'video_watch' && r.duration_sec > 0) { s.watchSec += r.duration_sec; s.watchCnt += 1; }
       if (/click_/.test(r.event_type || '') && r.event_type !== 'click_unknown' && !r.resource_id) s.unbound_converts += 1;
       if (r.event_type === 'page_view' && r.resource_id) s.detail_pv += 1;
       var dk = r.event_type + '|' + r.created_at + '|' + (uid || '');
@@ -218,7 +228,7 @@
 
       if (uid) {
         var v = visitors[uid] || (visitors[uid] = { uid: uid, ip: '', location: '', device: '', first: r.created_at, last: r.created_at,
-                                                     totalEvents: 0, pvCount: 0, quarkCount: 0, ucCount: 0, playCount: 0, fs: '' });
+                                                     totalEvents: 0, pvCount: 0, quarkCount: 0, ucCount: 0, playCount: 0, dwellSec: 0, watchSec: 0, fs: '' });
         v.totalEvents += 1;
         if (r.created_at < v.first) v.first = r.created_at;
         if (r.created_at >= v.last) { v.last = r.created_at; v.ip = r.ip || v.ip; v.location = r.location || v.location; v.device = r.device || v.device; }
@@ -226,6 +236,8 @@
         if (r.event_type === 'click_quark') v.quarkCount += 1;
         if (r.event_type === 'click_uc') v.ucCount += 1;
         if (r.event_type === 'click_play') v.playCount += 1;
+        if (r.event_type === 'page_leave' && r.duration_sec > 0) v.dwellSec += r.duration_sec;
+        if (r.event_type === 'video_watch' && r.duration_sec > 0) v.watchSec += r.duration_sec;
         v.fs = firstSeen[uid] ? dayKey(firstSeen[uid]) : '';
         (journeys[uid] = journeys[uid] || []).push(r);
       }
@@ -279,7 +291,9 @@
       ['转存 CVR', pct(s.saves, s.pv), '夸克 ' + num(s.quark) + ' / UC ' + num(s.uc)],
       ['播放率', pct(s.plays, s.pv), '在线播放 ' + num(s.plays)],
       ['人均 PV', s.uv > 0 ? (s.pv / s.uv).toFixed(2) : '—', state.extended ? '会话 ' + num(s.sessions) : '会话需 v2 字段'],
-      ['详情页 PV', num(s.detail_pv), '占比 ' + pct(s.detail_pv, s.pv)]
+      ['详情页 PV', num(s.detail_pv), '占比 ' + pct(s.detail_pv, s.pv)],
+      ['平均停留', s.dwellCnt > 0 ? fmtDur(s.dwellSec / s.dwellCnt) : '—', '有效样本 ' + num(s.dwellCnt) + ' 次'],
+      ['平均观影', s.watchCnt > 0 ? fmtDur(s.watchSec / s.watchCnt) : '—', '累计 ' + fmtDur(s.watchSec)]
     ];
     document.getElementById('cards').innerHTML = cards.map(function (c) {
       return '<div class="card"><div class="k">' + c[0] + '</div><div class="v">' + c[1] + '</div><div class="n">' + c[2] + '</div></div>';
@@ -374,7 +388,8 @@
         '<div style="margin-top:3px;font-size:11px" class="muted">' +
         (isNew ? '<span class="tag new">新客</span> ' : '<span class="tag ret">回访</span> ') +
         (u.ip ? esc(u.ip) : '未知 IP') + (u.location ? ' · ' + esc(u.location) : '') +
-        ' <span style="color:#94a3b8">PV ' + u.pvCount + ' / 存 ' + (u.quarkCount + u.ucCount) + ' / 播 ' + u.playCount + '</span></div></div>';
+        ' <span style="color:#94a3b8">PV ' + u.pvCount + ' / 存 ' + (u.quarkCount + u.ucCount) + ' / 播 ' + u.playCount +
+        (u.dwellSec > 0 ? ' · 停 ' + fmtDur(u.dwellSec) : '') + (u.watchSec > 0 ? ' · 看 ' + fmtDur(u.watchSec) : '') + '</span></div></div>';
     }).join('');
     Array.prototype.forEach.call(document.querySelectorAll('.useritem'), function (el) {
       el.addEventListener('click', function () { renderJourney(el.getAttribute('data-uid')); });
@@ -386,12 +401,13 @@
     var evs = (state.journeys && state.journeys[uid]) || [];
     var box = document.getElementById('userJourney');
     if (!evs.length) { box.innerHTML = '<div class="muted" style="padding:12px">该访客在本窗口内没有事件</div>'; return; }
-    var labels = { page_view: '浏览', click_quark: '夸克保存', click_uc: 'UC保存', click_play: '播放' };
+    var labels = { page_view: '浏览', click_quark: '夸克保存', click_uc: 'UC保存', click_play: '播放', page_leave: '离开页面', video_watch: '观影时长' };
     box.innerHTML = '<div class="mono muted" style="padding:0 0 8px;font-size:11px">' + esc(uid) + ' · ' + evs.length + ' 条</div>' +
       evs.slice().sort(function (a, b) { return a.created_at < b.created_at ? 1 : -1; }).map(function (e) {
         return '<div class="ev"><span class="t">' + fmtTime(e.created_at) + '</span>' +
           '<span style="flex:0 0 auto">' + (labels[e.event_type] || e.event_type) + '</span>' +
           '<span style="flex:1;min-width:0;color:#cbd5e1">' + esc(e.resource_title || e.page_url || '') +
+          (e.duration_sec > 0 ? ' <span class="tag ret">' + fmtDur(e.duration_sec) + '</span>' : '') +
           (e.binding === 'list' ? ' <span class="tag warn">列表兜底</span>' : '') + '</span></div>';
       }).join('');
   }
