@@ -245,9 +245,10 @@
       if (r.event_type === 'page_view') oneHit[uid] = (oneHit[uid] || 0) + 1;
 
       if (uid) {
-        var v = visitors[uid] || (visitors[uid] = { uid: uid, ip: '', location: '', device: '', first: r.created_at, last: r.created_at,
+        var v = visitors[uid] || (visitors[uid] = { uid: uid, ip: '', ips: {}, location: '', device: '', first: r.created_at, last: r.created_at,
                                                      totalEvents: 0, pvCount: 0, quarkCount: 0, ucCount: 0, playCount: 0, dwellSec: 0, watchSec: 0, fs: '' });
         v.totalEvents += 1;
+        if (r.ip) v.ips[r.ip] = 1;
         if (r.created_at < v.first) v.first = r.created_at;
         if (r.created_at >= v.last) { v.last = r.created_at; v.ip = r.ip || v.ip; v.location = r.location || v.location; v.device = r.device || v.device; }
         if (r.event_type === 'page_view') v.pvCount += 1;
@@ -393,7 +394,8 @@
     var d = compute(state.rows);
     var list = Object.keys(d.visitors).map(function (k) { return d.visitors[k]; }).sort(function (a, b) { return b.last > a.last ? -1 : 1; });
     if (q) list = list.filter(function (u) {
-      return u.uid.toLowerCase().indexOf(q) !== -1 || (u.ip || '').toLowerCase().indexOf(q) !== -1 || (u.location || '').toLowerCase().indexOf(q) !== -1;
+      var allIps = Object.keys(u.ips || {}).join(' ').toLowerCase();
+      return u.uid.toLowerCase().indexOf(q) !== -1 || (u.ip || '').toLowerCase().indexOf(q) !== -1 || allIps.indexOf(q) !== -1 || (u.location || '').toLowerCase().indexOf(q) !== -1;
     });
     document.getElementById('userTotal').textContent = '共 ' + num(list.length) + ' 位';
     if (!list.length) { document.getElementById('userList').innerHTML = '<div class="muted" style="padding:12px">无匹配访客</div>'; return; }
