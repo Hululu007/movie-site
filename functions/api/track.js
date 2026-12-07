@@ -44,6 +44,11 @@ export async function onRequestPost(context) {
       referrer = ''
     } = body;
 
+    // 拦截外部扫描器/爬虫直接打接口的空请求或无页面畸形请求
+    if (!event_type || event_type === 'click_unknown' || (!visitor_id && !page_url)) {
+      return json({ success: false, reason: 'invalid payload' }, 200);
+    }
+
     // 门禁：转存与播放事件必须绑定具体影片（resource_id 必填）；
     // 片名缺失不再拦截，只标记 binding，避免把真实转化算丢。
     if (event_type === 'click_quark' || event_type === 'click_uc' || event_type === 'click_play') {
