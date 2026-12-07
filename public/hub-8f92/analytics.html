@@ -39,10 +39,24 @@
   #chartBox { height:260px; }
   .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
   .useritem { padding:8px 10px; border:1px solid #16213a; border-radius:8px; margin-bottom:6px; cursor:pointer; }
-  .useritem:hover { border-color:#4338ca; background:#111c33; }
+  .useritem:hover, .useritem.on { border-color:#4338ca; background:#111c33; }
   .ev { display:flex; gap:8px; padding:6px 0; border-bottom:1px solid #131c31; font-size:12px; }
   .ev .t { color:#64748b; width:112px; flex:0 0 auto; font-family:ui-monospace,monospace; font-size:11px; }
-  .scroll { max-height:420px; overflow:auto; }
+  .u-sum { display:flex; flex-wrap:wrap; gap:10px; padding:8px 10px; background:#0b1120; border:1px solid #1e293b; border-radius:8px; margin-bottom:10px; font-size:11px; color:#cbd5e1; }
+  .day-grp { margin-bottom:12px; }
+  .day-hd { display:flex; justify-content:space-between; align-items:center; font-size:12px; font-weight:600; color:#e2e8f0; padding:5px 8px; background:#162036; border-radius:7px; margin-bottom:6px; }
+  .sess-card { border:1px solid #1e293b; border-radius:8px; padding:8px 10px; margin-bottom:8px; background:#0b1120; }
+  .sess-hd { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:11px; color:#94a3b8; padding-bottom:6px; margin-bottom:6px; border-bottom:1px dashed #1e293b; }
+  .tl { position:relative; padding-left:16px; border-left:2px solid #1e293b; margin-left:6px; }
+  .tl-item { position:relative; padding:3px 0 6px; font-size:12px; display:flex; align-items:flex-start; gap:8px; }
+  .tl-dot { position:absolute; left:-21px; top:7px; width:8px; height:8px; border-radius:50%; background:#64748b; border:2px solid #0b1120; }
+  .tl-dot.pv { background:#3b82f6; }
+  .tl-dot.play { background:#818cf8; }
+  .tl-dot.watch { background:#a855f7; }
+  .tl-dot.save { background:#f59e0b; }
+  .tl-dot.leave { background:#10b981; }
+  .tl-time { color:#64748b; font-family:ui-monospace,monospace; font-size:11px; flex:0 0 auto; }
+  .scroll { max-height:480px; overflow:auto; }
   .banner { background:#1e293b; border:1px solid #334155; color:#cbd5e1; border-radius:10px; padding:8px 12px; font-size:12px; margin-bottom:14px; display:none; }
   @media (max-width:820px){ .two{grid-template-columns:1fr} }
 </style>
@@ -123,6 +137,10 @@
   function fmtTime(iso) {
     if (!iso) return '—';
     return new Date(iso).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+  function fmtHms(iso) {
+    if (!iso) return '—';
+    return new Date(iso).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
   function fmtDur(sec) {
     if (!sec || sec <= 0) return '—';
@@ -392,24 +410,102 @@
         (u.dwellSec > 0 ? ' · 停 ' + fmtDur(u.dwellSec) : '') + (u.watchSec > 0 ? ' · 看 ' + fmtDur(u.watchSec) : '') + '</span></div></div>';
     }).join('');
     Array.prototype.forEach.call(document.querySelectorAll('.useritem'), function (el) {
-      el.addEventListener('click', function () { renderJourney(el.getAttribute('data-uid')); });
+      el.addEventListener('click', function () {
+        Array.prototype.forEach.call(document.querySelectorAll('.useritem'), function (x) { x.classList.remove('on'); });
+        el.classList.add('on');
+        renderJourney(el.getAttribute('data-uid'));
+      });
     });
-    if (list[0]) renderJourney(list[0].uid);
+    if (list[0]) {
+      var firstEl = document.querySelector('.useritem');
+      if (firstEl) firstEl.classList.add('on');
+      renderJourney(list[0].uid);
+    }
   }
 
   function renderJourney(uid) {
     var evs = (state.journeys && state.journeys[uid]) || [];
     var box = document.getElementById('userJourney');
     if (!evs.length) { box.innerHTML = '<div class="muted" style="padding:12px">该访客在本窗口内没有事件</div>'; return; }
-    var labels = { page_view: '浏览', click_quark: '夸克保存', click_uc: 'UC保存', click_play: '播放', page_leave: '离开页面', video_watch: '观影时长' };
-    box.innerHTML = '<div class="mono muted" style="padding:0 0 8px;font-size:11px">' + esc(uid) + ' · ' + evs.length + ' 条</div>' +
-      evs.slice().sort(function (a, b) { return a.created_at < b.created_at ? 1 : -1; }).map(function (e) {
-        return '<div class="ev"><span class="t">' + fmtTime(e.created_at) + '</span>' +
-          '<span style="flex:0 0 auto">' + (labels[e.event_type] || e.event_type) + '</span>' +
-          '<span style="flex:1;min-width:0;color:#cbd5e1">' + esc(e.resource_title || e.page_url || '') +
-          (e.duration_sec > 0 ? ' <span class="tag ret">' + fmtDur(e.duration_sec) + '</span>' : '') +
-          (e.binding === 'list' ? ' <span class="tag warn">列表兜底</span>' : '') + '</span></div>';
-      }).join('');
+    var labels = { page_view: '浏览', click_quark: '夸克保存', click_uc: 'UC保存', click_play: '点击播放', page_leave: '离开页面', video_watch: '观影时长' };
+    var dotCls = { page_view: 'pv', click_quark: 'save', click_uc: 'save', click_play: 'play', page_leave: 'leave', video_watch: 'watch' };
+
+    var sorted = evs.slice().sort(function (a, b) { return a.created_at < b.created_at ? -1 : 1; });
+    var totalDwell = 0, totalWatch = 0, totalPv = 0, totalSave = 0;
+    var byDay = {};
+
+    sorted.forEach(function (e) {
+      var d = dayKey(e.created_at);
+      if (!byDay[d]) byDay[d] = [];
+      byDay[d].push(e);
+      if (e.event_type === 'page_view') totalPv += 1;
+      if (e.event_type === 'click_quark' || e.event_type === 'click_uc') totalSave += 1;
+      if (e.event_type === 'page_leave' && e.duration_sec > 0) totalDwell += e.duration_sec;
+      if (e.event_type === 'video_watch' && e.duration_sec > 0) totalWatch += e.duration_sec;
+    });
+
+    var daysDesc = Object.keys(byDay).sort(function (a, b) { return a < b ? 1 : -1; });
+    var html = '<div class="u-sum">' +
+      '<span class="mono" style="color:#a5b4fc">' + esc(uid) + '</span>' +
+      '<span>浏览 <b>' + totalPv + '</b></span>' +
+      '<span>转存 <b>' + totalSave + '</b></span>' +
+      '<span>总停留 <b>' + fmtDur(totalDwell) + '</b></span>' +
+      '<span>总观影 <b>' + fmtDur(totalWatch) + '</b></span>' +
+      '</div>';
+
+    daysDesc.forEach(function (day) {
+      var dayEvs = byDay[day];
+      var dayDwell = 0, dayWatch = 0;
+      // 按 session_id 或 30 分钟间隔切分每次访问
+      var sessions = [];
+      var curSess = null;
+      dayEvs.forEach(function (e) {
+        if (e.event_type === 'page_leave' && e.duration_sec > 0) dayDwell += e.duration_sec;
+        if (e.event_type === 'video_watch' && e.duration_sec > 0) dayWatch += e.duration_sec;
+        var ts = new Date(e.created_at).getTime();
+        var needNew = !curSess ||
+          (e.session_id && curSess.sid && e.session_id !== curSess.sid) ||
+          (!e.session_id && ts - curSess.lastTs > 30 * 60000);
+        if (needNew) {
+          curSess = { sid: e.session_id || '', start: e.created_at, end: e.created_at, lastTs: ts, dwell: 0, watch: 0, items: [] };
+          sessions.push(curSess);
+        }
+        curSess.end = e.created_at;
+        curSess.lastTs = ts;
+        if (e.event_type === 'page_leave' && e.duration_sec > 0) curSess.dwell += e.duration_sec;
+        if (e.event_type === 'video_watch' && e.duration_sec > 0) curSess.watch += e.duration_sec;
+        curSess.items.push(e);
+      });
+
+      html += '<div class="day-grp"><div class="day-hd">' +
+        '<span>📅 ' + day + '（' + sessions.length + ' 次访问）</span>' +
+        '<span class="mono muted" style="font-weight:400">当日停留 ' + fmtDur(dayDwell) + ' · 观影 ' + fmtDur(dayWatch) + '</span>' +
+        '</div>';
+
+      sessions.slice().reverse().forEach(function (sess, idx) {
+        var seqNo = sessions.length - idx;
+        var fallbackSpan = Math.round((new Date(sess.end).getTime() - new Date(sess.start).getTime()) / 1000);
+        var dwellText = sess.dwell > 0 ? fmtDur(sess.dwell) : (fallbackSpan > 0 ? fmtDur(fallbackSpan) + ' (跨度)' : '—');
+        html += '<div class="sess-card"><div class="sess-hd">' +
+          '<span>第 ' + seqNo + ' 次 · ' + fmtHms(sess.start) + ' ~ ' + fmtHms(sess.end) + '</span>' +
+          '<span class="mono">停留 <b style="color:#6ee7b7">' + dwellText + '</b> · 观影 <b style="color:#d8b4fe">' + fmtDur(sess.watch) + '</b></span>' +
+          '</div><div class="tl">';
+
+        sess.items.forEach(function (e) {
+          var cls = dotCls[e.event_type] || '';
+          html += '<div class="tl-item"><span class="tl-dot ' + cls + '"></span>' +
+            '<span class="tl-time">' + fmtHms(e.created_at) + '</span>' +
+            '<span style="flex:0 0 auto;color:#e2e8f0">' + (labels[e.event_type] || e.event_type) + '</span>' +
+            '<span style="flex:1;min-width:0;color:#94a3b8">' + esc(e.resource_title || e.page_url || '') +
+            (e.duration_sec > 0 ? ' <span class="tag ret">' + fmtDur(e.duration_sec) + '</span>' : '') +
+            (e.binding === 'list' ? ' <span class="tag warn">列表兜底</span>' : '') + '</span></div>';
+        });
+        html += '</div></div>';
+      });
+      html += '</div>';
+    });
+
+    box.innerHTML = html;
   }
 
   /* ---------------- 主流程 ---------------- */
