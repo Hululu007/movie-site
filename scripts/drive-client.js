@@ -434,14 +434,21 @@ async function createDriveFolder(driveType, pdirFid, folderName) {
   return fid;
 }
 
-async function renameDriveItem(driveType, fid, newName) {
-  const res = await driveFetch(driveType, '/file/rename', {
-    method: 'POST',
-    body: JSON.stringify({ fid, file_name: newName })
-  });
-  const data = await res.json().catch(() => null);
-  if (data && data.code !== 0 && data.status !== 200) {
-    console.warn(`  ⚠️ 重命名提示: ${data.message || data.code}`);
+export async function renameDriveItem(driveType, fid, newName) {
+  try {
+    const res = await driveFetch(driveType, '/file/rename', {
+      method: 'POST',
+      body: JSON.stringify({ fid, file_name: newName })
+    });
+    const data = await res.json().catch(() => null);
+    if (data && data.code !== 0 && data.status !== 200) {
+      console.warn(`  ⚠️ 重命名提示: ${data.message || data.code}`);
+      return false;
+    }
+    return Boolean(data);
+  } catch (err) {
+    console.warn(`  ⚠️ 重命名异常: ${err.message}`);
+    return false;
   }
 }
 
@@ -535,10 +542,18 @@ export async function saveAndShareDrive(driveType, { title, year = '', pwdId, st
       return null;
     }
 
-    await renameDriveItem(driveType, targetFid, standardName);
+    const renamed = await renameDriveItem(driveType, targetFid, standardName);
+    if (!renamed) {
+      await renameDriveItem(driveType, targetFid, `${standardName}.${Date.now().toString().slice(-4)}`);
+    }
   } else {
     // 情况 B：单文件或平铺多个文件/目录 -> 先在 movie-site 下新建规范目录包裹，再转存进去
-    const wrapperFid = await createDriveFolder(driveType, cfg.targetFolderFid, standardName);
+    let wrapperFid;
+    try {
+      wrapperFid = await createDriveFolder(driveType, cfg.targetFolderFid, standardName);
+    } catch {
+      wrapperFid = await createDriveFolder(driveType, cfg.targetFolderFid, `${standardName}.${Date.now().toString().slice(-4)}`);
+    }
     const saveRes = await driveFetch(driveType, '/share/sharepage/save', {
       method: 'POST',
       body: JSON.stringify({
@@ -572,47 +587,55 @@ export async function saveAndShareDrive(driveType, { title, year = '', pwdId, st
     targetFid = wrapperFid;
   }
 
-  // 创建永久无密码分享
-  const shareRes = await driveFetch(driveType, '/share', {
-    method: 'POST',
-    body: JSON.stringify({
-      fid_list: [targetFid],
-      title: standardName,
-      url_type: 1,
-      expired_type: 1,
-      passcode: ''
-    })
-  });
-  const shareData = await shareRes.json();
-  if (shareData.code !== 0 && shareData.status !== 200) {
-    console.log(`  ✗ [${cfg.label}] 创建分享被拒: ${shareData.message}`);
+  // 创建永久无密码分享（失败时回滚删除刚转存目录，防止产生孤儿目录）
+  try {
+    const shareRes = await driveFetch(driveType, '/share', {
+      method: 'POST',
+      body: JSON.stringify({
+        fid_list: [targetFid],
+        title: standardName,
+        url_type: 1,
+        expired_type: 1,
+        passcode: ''
+      })
+    });
+    const shareData = await shareRes.json();
+    if (shareData.code !== 0 && shareData.status !== 200) {
+      console.log(`  ✗ [${cfg.label}] 创建分享被拒，回滚清理目录: ${shareData.message}`);
+      await deleteDriveFiles(driveType, [targetFid]).catch(() => {});
+      return null;
+    }
+
+    if (shareData.data?.task_id) {
+      await pollDriveTask(driveType, shareData.data.task_id, 15, 500);
+    } else {
+      await new Promise(r => setTimeout(r, 1200));
+    }
+
+    const myRes = await driveFetch(driveType, '/share/mypage/detail?_page=1&_size=10');
+    const myData = await myRes.json();
+    const share = (myData.data?.list || []).find(
+      s => s.first_fid === targetFid || s.first_file?.fid === targetFid || s.title === standardName
+    );
+    if (!share || !share.share_url) {
+      console.log(`  ✗ [${cfg.label}] 未能获取到新生成的专属分享链接，回滚清理目录`);
+      await deleteDriveFiles(driveType, [targetFid]).catch(() => {});
+      return null;
+    }
+
+    const extractedPwdId = share.pwd_id || extractPwdIdFromUrl(share.share_url);
+    return {
+      shareUrl: share.share_url,
+      fid: targetFid,
+      shareId: share.share_id || null,
+      pwdId: extractedPwdId,
+      title: standardName
+    };
+  } catch (err) {
+    console.warn(`  ⚠️ [${cfg.label}] 分享流程异常，回滚清理目录: ${err.message}`);
+    await deleteDriveFiles(driveType, [targetFid]).catch(() => {});
     return null;
   }
-
-  if (shareData.data?.task_id) {
-    await pollDriveTask(driveType, shareData.data.task_id, 15, 500);
-  } else {
-    await new Promise(r => setTimeout(r, 1200));
-  }
-
-  const myRes = await driveFetch(driveType, '/share/mypage/detail?_page=1&_size=10');
-  const myData = await myRes.json();
-  const share = (myData.data?.list || []).find(
-    s => s.first_fid === targetFid || s.first_file?.fid === targetFid || s.title === standardName
-  );
-  if (!share || !share.share_url) {
-    console.log(`  ✗ [${cfg.label}] 未能获取到新生成的专属分享链接`);
-    return null;
-  }
-
-  const extractedPwdId = share.pwd_id || extractPwdIdFromUrl(share.share_url);
-  return {
-    shareUrl: share.share_url,
-    fid: targetFid,
-    shareId: share.share_id || null,
-    pwdId: extractedPwdId,
-    title: standardName
-  };
 }
 
 /**

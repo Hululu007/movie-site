@@ -14,7 +14,29 @@ import {
   countQuarkVideosDetailed
 } from './auto-harvester.js';
 import { searchCmsStream } from './online-play-monitor.js';
-import { checkDriveCapacity, extractPwdIdFromUrl } from './drive-client.js';
+import {
+  checkDriveCapacity,
+  extractPwdIdFromUrl,
+  buildStandardFolderName,
+  renameDriveItem,
+  deleteDriveFiles,
+  deleteDriveShares
+} from './drive-client.js';
+
+/**
+ * 换包追更持久化成功后：取消旧分享、删除旧物理目录，并尝试恢复新目录标准命名
+ */
+async function cleanupReplacedDrive(provider, { oldFid, oldShareId, newFid, newShareId, title, year }) {
+  if (oldShareId && oldShareId !== newShareId) {
+    await deleteDriveShares(provider, [oldShareId]).catch(() => {});
+  }
+  if (oldFid && oldFid !== newFid) {
+    await deleteDriveFiles(provider, [oldFid]).catch(() => {});
+  }
+  if (newFid) {
+    await renameDriveItem(provider, newFid, buildStandardFolderName(title, year)).catch(() => {});
+  }
+}
 
 const TMDB_API_KEY = process.env.TMDB_API_KEY || 'fc3786eb5ea9d4b8c8b09cc89df373b4';
 
@@ -197,7 +219,7 @@ export async function syncOngoingSeriesEpisodes({ all = false, batchLimit = 25, 
   const cnCountries = `'CN', '中国', '中国大陆', '华语', 'HK', 'TW', '中国香港', '中国台湾'`;
   const query = all ? `
     SELECT id, title, category, country, year, current_episode, total_episodes, is_finished, is_released, share_link_uc, share_link,
-           online_play_url, source_pwd_id, uc_fid, quark_fid, last_episode_updated_at
+           online_play_url, source_pwd_id, uc_fid, uc_share_id, quark_fid, quark_share_id, last_episode_updated_at
     FROM resources_with_drives
     WHERE (category = '电视剧' OR category = '综艺' OR category = '动漫')
     ORDER BY
@@ -205,7 +227,7 @@ export async function syncOngoingSeriesEpisodes({ all = false, batchLimit = 25, 
       year DESC, id DESC
   ` : `
     SELECT id, title, category, country, year, current_episode, total_episodes, is_finished, is_released, share_link_uc, share_link,
-           online_play_url, source_pwd_id, uc_fid, quark_fid, last_episode_updated_at
+           online_play_url, source_pwd_id, uc_fid, uc_share_id, quark_fid, quark_share_id, last_episode_updated_at
     FROM resources_with_drives
     WHERE (category = '电视剧' OR category = '综艺' OR category = '动漫')
       AND (is_finished = false OR current_episode < total_episodes OR (current_episode = 1 AND total_episodes > 1))
@@ -414,9 +436,6 @@ export async function syncOngoingSeriesEpisodes({ all = false, batchLimit = 25, 
                   console.log(`  🎯 [UC兜底策略 B] 锁定全网更全新包 [${bestCandidate.share.pwd_id}] (含 ${bestCandidate.videoCount} 集)，正在秒存置换...`);
                   const saveDetail = await saveAndShareUcDetail(s.title, s.year, s.category, bestCandidate.share.pwd_id, bestCandidate.inspect.stoken, bestCandidate.inspect.list);
                   if (saveDetail && saveDetail.shareUrl) {
-                    if (s.uc_fid && s.uc_fid !== saveDetail.fid) {
-                      await deleteUcFiles([s.uc_fid]);
-                    }
                     newUcLink = saveDetail.shareUrl;
                     newUcFid = saveDetail.fid;
                     newSourcePwdId = bestCandidate.share.pwd_id;
@@ -491,6 +510,14 @@ export async function syncOngoingSeriesEpisodes({ all = false, batchLimit = 25, 
             sourcePwdId: newQuarkDetail.sourcePwdId,
             videoCount: newQuarkDetail.videoCount
           });
+          await cleanupReplacedDrive('quark', {
+            oldFid: s.quark_fid,
+            oldShareId: s.quark_share_id,
+            newFid: newQuarkDetail.fid,
+            newShareId: newQuarkDetail.shareId,
+            title: s.title,
+            year: s.year
+          });
         }
         if (newUcDetail?.shareUrl) {
           await upsertResourceDrive(pool, {
@@ -502,6 +529,14 @@ export async function syncOngoingSeriesEpisodes({ all = false, batchLimit = 25, 
             shareId: newUcDetail.shareId || null,
             sourcePwdId: newUcDetail.sourcePwdId,
             videoCount: newUcDetail.videoCount
+          });
+          await cleanupReplacedDrive('uc', {
+            oldFid: s.uc_fid,
+            oldShareId: s.uc_share_id,
+            newFid: newUcDetail.fid,
+            newShareId: newUcDetail.shareId,
+            title: s.title,
+            year: s.year
           });
         } else if (ucIncrementalCount && s.share_link_uc) {
           await pool.query(
