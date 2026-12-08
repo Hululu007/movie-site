@@ -307,7 +307,12 @@ export async function fetchDoubanHotSeeds({ movieLimit = 30, tvLimit = 30 } = {}
           (release_date IS NOT NULL AND release_date <= $1)
           OR (score IS NOT NULL AND score > 0)
           OR (online_play_url IS NOT NULL AND LENGTH(TRIM(online_play_url)) > 10)
-          OR (share_link_uc IS NOT NULL AND LENGTH(TRIM(share_link_uc)) > 10)
+          OR EXISTS (
+            SELECT 1 FROM public.resource_drives rd
+            WHERE rd.resource_id = resources.id
+              AND rd.status = 'active'
+              AND LENGTH(TRIM(COALESCE(rd.share_url, ''))) > 10
+          )
         )
       RETURNING id, title
     `, [today]);
