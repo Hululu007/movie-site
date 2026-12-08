@@ -88,7 +88,7 @@ export async function onRequest(context) {
     const apiKey = context.env?.SUPABASE_ANON_KEY || SUPABASE_KEY;
 
     // 基础查询字段
-    let queryUrl = `${SUPABASE_URL}/rest/v1/resources?select=id,title,category,poster_url,year,score,actors,intro,country,is_finished,current_episode,total_episodes,share_link,share_link_uc,online_play_url,play_sources,created_at&has_metadata=eq.true`;
+    let queryUrl = `${SUPABASE_URL}/rest/v1/resources_with_drives?select=id,title,category,poster_url,year,score,actors,intro,country,is_finished,current_episode,total_episodes,share_link,share_link_uc,online_play_url,play_sources,created_at&has_metadata=eq.true`;
 
     const idList = ids ? ids.split(',').map(s => s.trim()).filter(Boolean) : [];
 

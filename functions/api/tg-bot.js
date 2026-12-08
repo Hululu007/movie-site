@@ -290,7 +290,7 @@ export async function onRequestGet(context) {
  */
 async function getHotMoviesFromSupabase() {
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/resources?has_metadata=eq.true&is_released=eq.true&order=year.desc,score.desc&limit=5`, {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/resources_with_drives?has_metadata=eq.true&is_released=eq.true&order=year.desc,score.desc&limit=5`, {
       headers: {
         'apikey': SUPABASE_KEY,
         'Authorization': `Bearer ${SUPABASE_KEY}`
@@ -348,7 +348,7 @@ function escapeHtml(str) {
  */
 async function searchMoviesFromSupabase(keyword) {
   const enc = encodeURIComponent(keyword);
-  const url = `${SUPABASE_URL}/rest/v1/resources?has_metadata=eq.true&or=(title.ilike.*${enc}*,original_title.ilike.*${enc}*,actors.ilike.*${enc}*)&order=year.desc,score.desc&limit=5`;
+  const url = `${SUPABASE_URL}/rest/v1/resources_with_drives?has_metadata=eq.true&or=(title.ilike.*${enc}*,original_title.ilike.*${enc}*,actors.ilike.*${enc}*)&order=year.desc,score.desc&limit=5`;
 
   try {
     const res = await fetch(url, {
@@ -370,7 +370,7 @@ async function searchMoviesFromSupabase(keyword) {
  */
 async function getMovieById(id) {
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/resources?id=eq.${id}&limit=1`, {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/resources_with_drives?id=eq.${id}&limit=1`, {
       headers: {
         'apikey': SUPABASE_KEY,
         'Authorization': `Bearer ${SUPABASE_KEY}`

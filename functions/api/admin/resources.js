@@ -24,7 +24,7 @@ const FULL_SELECT_FIELDS = [
   'online_play_url', 'play_sources', 'share_link_uc', 'is_finished',
   'current_episode', 'total_episodes', 'has_metadata', 'status',
   'is_released', 'release_date', 'clicks_quark', 'clicks_uc', 'clicks_play',
-  'source_pwd_id', 'uc_fid', 'last_episode_updated_at'
+  'source_pwd_id', 'uc_fid', 'quark_fid', 'quark_share_id', 'uc_share_id', 'drives', 'last_episode_updated_at'
 ].join(',');
 
 // 仅用于顶部 KPI 计数和豆瓣对照的轻量字段（不包含 intro/stills/play_sources/actors 等大字段）
@@ -50,7 +50,7 @@ async function fetchAllLightRows(apiKey) {
   const allRows = [];
   let offset = 0;
   while (true) {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/resources?select=${KPI_SELECT_FIELDS}&order=created_at.desc`, {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/resources_with_drives?select=${KPI_SELECT_FIELDS}&order=created_at.desc`, {
       headers: {
         'apikey': apiKey,
         'Authorization': `Bearer ${apiKey}`,
@@ -144,6 +144,7 @@ function buildPostgrestQuery(params) {
       `share_link_uc.ilike.${pattern}`,
       `source_pwd_id.ilike.${pattern}`,
       `uc_fid.ilike.${pattern}`,
+      `quark_fid.ilike.${pattern}`,
       `online_play_url.ilike.${pattern}`
     ];
     if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(qRaw)) {
@@ -200,7 +201,7 @@ export async function onRequestGet(context) {
     const offset = (page - 1) * pageSize;
 
     const queryStr = buildPostgrestQuery(url.searchParams);
-    const apiUrl = `${SUPABASE_URL}/rest/v1/resources?select=${FULL_SELECT_FIELDS}&${queryStr}`;
+    const apiUrl = `${SUPABASE_URL}/rest/v1/resources_with_drives?select=${FULL_SELECT_FIELDS}&${queryStr}`;
 
     const res = await fetch(apiUrl, {
       headers: {

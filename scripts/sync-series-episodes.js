@@ -1,5 +1,5 @@
 import { execSync } from 'child_process';
-import { getDbPool, getTransferSettings } from '../src/lib/db.js';
+import { getDbPool, getTransferSettings, upsertResourceDrive } from '../src/lib/db.js';
 import { 
   searchPublicShares, 
   inspectAndFilterUcShare, 
@@ -10,11 +10,11 @@ import {
   deleteUcFiles,
   searchQuarkShares,
   inspectAndFilterQuarkShare,
-  saveAndShareQuark,
+  saveAndShareQuarkDetail,
   countQuarkVideosDetailed
 } from './auto-harvester.js';
 import { searchCmsStream } from './online-play-monitor.js';
-import { checkDriveCapacity } from './drive-client.js';
+import { checkDriveCapacity, extractPwdIdFromUrl } from './drive-client.js';
 
 const TMDB_API_KEY = process.env.TMDB_API_KEY || 'fc3786eb5ea9d4b8c8b09cc89df373b4';
 
@@ -197,16 +197,16 @@ export async function syncOngoingSeriesEpisodes({ all = false, batchLimit = 25, 
   const cnCountries = `'CN', '中国', '中国大陆', '华语', 'HK', 'TW', '中国香港', '中国台湾'`;
   const query = all ? `
     SELECT id, title, category, country, year, current_episode, total_episodes, is_finished, is_released, share_link_uc, share_link,
-           online_play_url, source_pwd_id, uc_fid, last_episode_updated_at
-    FROM resources
+           online_play_url, source_pwd_id, uc_fid, quark_fid, last_episode_updated_at
+    FROM resources_with_drives
     WHERE (category = '电视剧' OR category = '综艺' OR category = '动漫')
     ORDER BY
       CASE WHEN country IN (${cnCountries}) THEN 0 ELSE 1 END ASC,
       year DESC, id DESC
   ` : `
     SELECT id, title, category, country, year, current_episode, total_episodes, is_finished, is_released, share_link_uc, share_link,
-           online_play_url, source_pwd_id, uc_fid, last_episode_updated_at
-    FROM resources
+           online_play_url, source_pwd_id, uc_fid, quark_fid, last_episode_updated_at
+    FROM resources_with_drives
     WHERE (category = '电视剧' OR category = '综艺' OR category = '动漫')
       AND (is_finished = false OR current_episode < total_episodes OR (current_episode = 1 AND total_episodes > 1))
       AND (
@@ -276,6 +276,9 @@ export async function syncOngoingSeriesEpisodes({ all = false, batchLimit = 25, 
       let effectiveCur = oldCur;
       let newUcLink = null;
       let newQuarkLink = null;
+      let newUcDetail = null;
+      let newQuarkDetail = null;
+      let ucIncrementalCount = null;
       let newUcFid = s.uc_fid;
       let newSourcePwdId = s.source_pwd_id;
       let episodeUpdated = false;
@@ -318,9 +321,14 @@ export async function syncOngoingSeriesEpisodes({ all = false, batchLimit = 25, 
 
             if (bestQuark) {
               console.log(`  🎯 [夸克追更] 锁定全网更全新包 [${bestQuark.share.pwd_id}] (含 ${bestQuark.videoCount} 集)，正在秒存生成专属链接...`);
-              const qUrl = await saveAndShareQuark(s.title, bestQuark.share.pwd_id, bestQuark.inspect.stoken, bestQuark.inspect.list, s.year);
-              if (qUrl) {
-                newQuarkLink = qUrl;
+              const qDetail = await saveAndShareQuarkDetail(s.title, s.year, bestQuark.share.pwd_id, bestQuark.inspect.stoken, bestQuark.inspect.list);
+              if (qDetail?.shareUrl) {
+                newQuarkLink = qDetail.shareUrl;
+                newQuarkDetail = {
+                  ...qDetail,
+                  sourcePwdId: bestQuark.share.pwd_id || null,
+                  videoCount: bestQuark.videoCount
+                };
                 effectiveCur = Math.max(bestQuark.videoCount, oldCur);
                 episodeUpdated = true;
                 syncSucceeded = true;
@@ -357,6 +365,7 @@ export async function syncOngoingSeriesEpisodes({ all = false, batchLimit = 25, 
                     const realVideoCount = refreshedFiles.filter(f => !f.dir && /\.(mp4|mkv|ts|mov|avi|flv)$/i.test(f.file_name)).length;
                     if (realVideoCount > oldCur) {
                       effectiveCur = realVideoCount;
+                      ucIncrementalCount = realVideoCount;
                       episodeUpdated = true;
                       strategyASucceeded = true;
                       syncSucceeded = true;
@@ -411,6 +420,11 @@ export async function syncOngoingSeriesEpisodes({ all = false, batchLimit = 25, 
                     newUcLink = saveDetail.shareUrl;
                     newUcFid = saveDetail.fid;
                     newSourcePwdId = bestCandidate.share.pwd_id;
+                    newUcDetail = {
+                      ...saveDetail,
+                      sourcePwdId: bestCandidate.share.pwd_id || null,
+                      videoCount: bestCandidate.videoCount
+                    };
                     effectiveCur = bestCandidate.videoCount;
                     episodeUpdated = true;
                     syncSucceeded = true;
@@ -466,21 +480,49 @@ export async function syncOngoingSeriesEpisodes({ all = false, batchLimit = 25, 
         newUcFid !== s.uc_fid;
 
       if (hasChanged) {
+        if (newQuarkDetail?.shareUrl) {
+          await upsertResourceDrive(pool, {
+            resourceId: s.id,
+            provider: 'quark',
+            shareUrl: newQuarkDetail.shareUrl,
+            pwdId: newQuarkDetail.pwdId || extractPwdIdFromUrl(newQuarkDetail.shareUrl),
+            fid: newQuarkDetail.fid || null,
+            shareId: newQuarkDetail.shareId || null,
+            sourcePwdId: newQuarkDetail.sourcePwdId,
+            videoCount: newQuarkDetail.videoCount
+          });
+        }
+        if (newUcDetail?.shareUrl) {
+          await upsertResourceDrive(pool, {
+            resourceId: s.id,
+            provider: 'uc',
+            shareUrl: newUcDetail.shareUrl,
+            pwdId: newUcDetail.pwdId || extractPwdIdFromUrl(newUcDetail.shareUrl),
+            fid: newUcDetail.fid || null,
+            shareId: newUcDetail.shareId || null,
+            sourcePwdId: newUcDetail.sourcePwdId,
+            videoCount: newUcDetail.videoCount
+          });
+        } else if (ucIncrementalCount && s.share_link_uc) {
+          await pool.query(
+            `UPDATE public.resource_drives
+             SET video_count = $2, updated_at = NOW()
+             WHERE resource_id = $1 AND provider = 'uc' AND status = 'active'`,
+            [s.id, ucIncrementalCount]
+          );
+        }
+
         await pool.query(`
           UPDATE resources 
           SET current_episode = $1, 
               total_episodes = COALESCE($2, total_episodes),
               is_finished = $3,
               is_released = COALESCE($4, is_released),
-              share_link_uc = COALESCE($5, share_link_uc),
-              share_link = COALESCE($6, share_link),
-              uc_fid = COALESCE($7, uc_fid),
-              source_pwd_id = COALESCE($8, source_pwd_id),
-              last_episode_updated_at = CASE WHEN $9 = true THEN NOW() ELSE last_episode_updated_at END,
-              online_play_url = COALESCE($10, online_play_url),
-              play_sources = COALESCE($11, play_sources)
-          WHERE id = $12
-        `, [effectiveCur, newTotal, isFinished, isReleased, newUcLink, newQuarkLink, newUcFid, newSourcePwdId, episodeUpdated, newStreamUrl, newPlaySources, s.id]);
+              last_episode_updated_at = CASE WHEN $5 = true THEN NOW() ELSE last_episode_updated_at END,
+              online_play_url = COALESCE($6, online_play_url),
+              play_sources = COALESCE($7, play_sources)
+          WHERE id = $8
+        `, [effectiveCur, newTotal, isFinished, isReleased, episodeUpdated, newStreamUrl, newPlaySources, s.id]);
 
         updatedItems.push({
           title: s.title,

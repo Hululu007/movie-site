@@ -146,7 +146,7 @@ export async function runAutomationPipeline() {
       try {
         const recentRes = await pool.query(`
           SELECT title, year, category, share_link_uc, share_link, online_play_url
-          FROM resources
+          FROM resources_with_drives
           WHERE has_metadata = TRUE
             AND (is_released IS NULL OR is_released = TRUE)
             AND (

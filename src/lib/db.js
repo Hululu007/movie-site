@@ -32,7 +32,7 @@ export async function closeDbPool() {
 // 获取影视列表（默认只输出元数据已补全、可发布的合格条目）
 export async function getMovies({ category = null, search = null, limit = 50, requireMetadata = true } = {}) {
   const p = getDbPool();
-  let query = 'SELECT * FROM resources WHERE 1=1';
+  let query = 'SELECT * FROM resources_with_drives WHERE 1=1';
   const params = [];
 
   if (requireMetadata) {
@@ -64,7 +64,7 @@ export async function getMovies({ category = null, search = null, limit = 50, re
 // 根据 ID 获取详情
 export async function getMovieById(id) {
   const p = getDbPool();
-  const res = await p.query('SELECT * FROM resources WHERE id = $1', [id]);
+  const res = await p.query('SELECT * FROM resources_with_drives WHERE id = $1', [id]);
   return res.rows[0] || null;
 }
 
@@ -72,7 +72,7 @@ export async function getMovieById(id) {
 export async function getAllMoviesForAdmin() {
   const p = getDbPool();
   const res = await p.query(`
-    SELECT * FROM resources 
+    SELECT * FROM resources_with_drives 
     ORDER BY 
       CASE WHEN is_released IS FALSE THEN 2 ELSE 1 END ASC,
       year DESC NULLS LAST, 
@@ -93,7 +93,7 @@ export async function getAnalyticsMetrics() {
       COALESCE(SUM(clicks_quark), 0)::int AS total_quark,
       COALESCE(SUM(clicks_uc), 0)::int AS total_uc,
       COALESCE(SUM(clicks_play), 0)::int AS total_play
-    FROM resources
+    FROM resources_with_drives
   `);
   const rAgg = resourceAggsRes.rows[0] || { total_views: 0, total_quark: 0, total_uc: 0, total_play: 0 };
 
@@ -135,7 +135,7 @@ export async function getAnalyticsMetrics() {
           ELSE 0 
         END, 2
       ) AS save_rate_pct
-    FROM resources
+    FROM resources_with_drives
     WHERE has_metadata = TRUE
     ORDER BY total_saves DESC, views DESC
     LIMIT 10
@@ -197,5 +197,95 @@ export async function updateTransferSettings({ uc, quark }) {
     [JSON.stringify(value)]
   );
   return value;
+}
+
+/**
+ * 写入或更新某部影视在指定网盘中的活跃转存记录 (1 对多子表 resource_drives)
+ */
+export async function upsertResourceDrive(pool, {
+  resourceId,
+  provider,
+  shareUrl,
+  pwdId = null,
+  fid = null,
+  shareId = null,
+  sourcePwdId = null,
+  qualityLabel = null,
+  sizeGb = null,
+  videoCount = null
+}) {
+  const existingRes = await pool.query(
+    `SELECT id FROM public.resource_drives
+     WHERE resource_id = $1 AND provider = $2 AND status = 'active'
+     ORDER BY updated_at DESC, created_at DESC
+     LIMIT 1`,
+    [resourceId, provider]
+  );
+
+  if (existingRes.rows.length > 0) {
+    const res = await pool.query(
+      `UPDATE public.resource_drives
+       SET share_url = $2,
+           pwd_id = $3,
+           fid = COALESCE($4, fid),
+           share_id = COALESCE($5, share_id),
+           source_pwd_id = COALESCE($6, source_pwd_id),
+           quality_label = COALESCE($7, quality_label),
+           size_gb = COALESCE($8, size_gb),
+           video_count = COALESCE($9, video_count),
+           status = 'active',
+           evicted_at = NULL,
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [existingRes.rows[0].id, shareUrl, pwdId, fid, shareId, sourcePwdId, qualityLabel, sizeGb, videoCount]
+    );
+    return res.rows[0];
+  }
+
+  const res = await pool.query(
+    `INSERT INTO public.resource_drives (
+       resource_id, provider, share_url, pwd_id, fid, share_id,
+       source_pwd_id, quality_label, size_gb, video_count, status
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'active')
+     RETURNING *`,
+    [resourceId, provider, shareUrl, pwdId, fid, shareId, sourcePwdId, qualityLabel, sizeGb, videoCount]
+  );
+  return res.rows[0];
+}
+
+/**
+ * 变更网盘记录状态（如 'evicted' 淘汰 / 'deleted' 清理下架）
+ */
+export async function markResourceDriveStatus(pool, {
+  id = null,
+  resourceId = null,
+  provider = null,
+  status,
+  evictedAt = null
+}) {
+  if (id) {
+    const res = await pool.query(
+      `UPDATE public.resource_drives
+       SET status = $2,
+           evicted_at = $3,
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [id, status, evictedAt]
+    );
+    return res.rows[0] || null;
+  }
+
+  const res = await pool.query(
+    `UPDATE public.resource_drives
+     SET status = $3,
+         evicted_at = $4,
+         updated_at = NOW()
+     WHERE resource_id = $1 AND provider = $2 AND status = 'active'
+     RETURNING *`,
+    [resourceId, provider, status, evictedAt]
+  );
+  return res.rows[0] || null;
 }
 

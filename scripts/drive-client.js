@@ -40,6 +40,12 @@ export const DRIVE_CONFIGS = {
   }
 };
 
+export function extractPwdIdFromUrl(url) {
+  if (!url) return null;
+  const match = String(url).trim().match(/\/s\/([a-zA-Z0-9]+)/);
+  return match ? match[1] : null;
+}
+
 function getDriveConfig(driveType) {
   const cfg = DRIVE_CONFIGS[driveType];
   if (!cfg) throw new Error(`不支持的网盘类型: ${driveType}`);
@@ -599,10 +605,12 @@ export async function saveAndShareDrive(driveType, { title, year = '', pwdId, st
     return null;
   }
 
+  const extractedPwdId = share.pwd_id || extractPwdIdFromUrl(share.share_url);
   return {
     shareUrl: share.share_url,
     fid: targetFid,
-    pwdId: share.share_id,
+    shareId: share.share_id || null,
+    pwdId: extractedPwdId,
     title: standardName
   };
 }

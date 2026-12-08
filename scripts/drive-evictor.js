@@ -1,7 +1,8 @@
 import crypto from 'crypto';
-import { getDbPool } from '../src/lib/db.js';
+import { getDbPool, markResourceDriveStatus } from '../src/lib/db.js';
 import {
   checkDriveCapacity,
+  extractPwdIdFromUrl,
   listDriveMovieSiteFiles,
   driveFetch,
   deleteDriveFiles,
@@ -79,20 +80,26 @@ export async function evictColdQuarkResources({
 
   const pool = getDbPool();
 
-  // 1. 拉取数据库有夸克链接的记录
+  // 1. 从 resource_drives + resources_with_drives 拉取活跃夸克资产
   const dbRes = await pool.query(`
-    SELECT id, title, category, country, year, score, views, clicks_quark, clicks_uc,
-           is_finished, share_link, share_link_uc, online_play_url, created_at, last_episode_updated_at
-    FROM resources
-    WHERE share_link IS NOT NULL AND TRIM(share_link) <> ''
+    SELECT rd.id AS drive_id, rd.resource_id AS id, rd.share_url AS share_link,
+           rd.pwd_id, rd.fid, rd.share_id,
+           rw.title, rw.category, rw.country, rw.year, rw.score, rw.views,
+           rw.clicks_quark, rw.clicks_uc, rw.is_finished,
+           rw.share_link_uc, rw.online_play_url, rw.created_at, rw.last_episode_updated_at
+    FROM public.resource_drives rd
+    JOIN public.resources_with_drives rw ON rw.id = rd.resource_id
+    WHERE rd.provider = 'quark' AND rd.status = 'active'
   `);
+  const dbByFid = new Map();
   const dbByPwdId = new Map();
   for (const r of dbRes.rows) {
-    const m = r.share_link.match(/\/s\/([a-zA-Z0-9]+)/);
-    if (m) dbByPwdId.set(m[1], r);
+    if (r.fid) dbByFid.set(r.fid, r);
+    const pwdId = r.pwd_id || extractPwdIdFromUrl(r.share_link);
+    if (pwdId) dbByPwdId.set(pwdId, r);
   }
 
-  // 2. 拉取夸克个人有效分享映射到首文件 FID
+  // 2. 补充拉取夸克个人有效分享（用于少数历史缺失 fid/share_id 的记录兜底匹配）
   const shareByFid = new Map();
   let page = 1;
   while (true) {
@@ -118,14 +125,16 @@ export async function evictColdQuarkResources({
 
   for (const f of files) {
     const shares = shareByFid.get(f.fid) || [];
-    let matchedDb = null;
-    let matchedShare = null;
-    for (const s of shares) {
-      const pwdId = s.pwd_id || s.share_url?.match(/\/s\/([a-zA-Z0-9]+)/)?.[1] || s.share_id;
-      if (dbByPwdId.has(pwdId)) {
-        matchedDb = dbByPwdId.get(pwdId);
-        matchedShare = s;
-        break;
+    let matchedDb = dbByFid.get(f.fid) || null;
+    let matchedShare = shares[0] || null;
+    if (!matchedDb) {
+      for (const s of shares) {
+        const pwdId = s.pwd_id || extractPwdIdFromUrl(s.share_url) || s.share_id;
+        if (dbByPwdId.has(pwdId)) {
+          matchedDb = dbByPwdId.get(pwdId);
+          matchedShare = s;
+          break;
+        }
       }
     }
 
@@ -156,7 +165,7 @@ export async function evictColdQuarkResources({
       isDir: !!f.dir,
       baseSizeBytes: f.size || 0,
       sizeGb: 0,
-      shareId: matchedShare?.share_id,
+      shareId: matchedDb.share_id || matchedShare?.share_id,
       db: matchedDb,
       hasFallback,
       isCn,
@@ -216,10 +225,11 @@ export async function evictColdQuarkResources({
       await deleteDriveShares('quark', [item.shareId]).catch(() => {});
     }
 
-    await pool.query(
-      'UPDATE resources SET share_link = NULL, quark_evicted_at = NOW() WHERE id = $1',
-      [item.db.id]
-    );
+    await markResourceDriveStatus(pool, {
+      id: item.db.drive_id,
+      status: 'evicted',
+      evictedAt: new Date()
+    });
 
     evictedList.push({
       title: item.db.title,

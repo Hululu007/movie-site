@@ -1,6 +1,7 @@
-import { getDbPool, getTransferSettings } from '../src/lib/db.js';
+import { getDbPool, getTransferSettings, upsertResourceDrive } from '../src/lib/db.js';
 import {
   DRIVE_CONFIGS,
+  extractPwdIdFromUrl,
   searchDriveShares,
   inspectDriveShare,
   saveAndShareDrive,
@@ -8,11 +9,6 @@ import {
 } from './drive-client.js';
 import { sendDingTalkCapacityAlert } from './dingtalk-service.js';
 import { searchCmsStream } from './online-play-monitor.js';
-
-const DRIVE_DB_COLUMN = {
-  quark: 'share_link',
-  uc: 'share_link_uc'
-};
 
 const CN_COUNTRIES_LIST = ['CN', '中国', '中国大陆', '华语', 'HK', 'TW', '中国香港', '中国台湾'];
 const CN_COUNTRY_SET = new Set(CN_COUNTRIES_LIST);
@@ -23,7 +19,6 @@ const CN_SQL_IN = CN_COUNTRIES_LIST.map(c => `'${c}'`).join(', ');
  */
 async function harvestDriveForMovie(pool, movie, driveType, { isEnabled, isCapacityFull }) {
   const cfg = DRIVE_CONFIGS[driveType];
-  const col = DRIVE_DB_COLUMN[driveType];
 
   if (!isEnabled) {
     console.log(`  ⏸️ [后台控制跳过] 管理员已在后台关闭【${cfg.label}转存】，跳过《${movie.title}》的转存`);
@@ -54,9 +49,18 @@ async function harvestDriveForMovie(pool, movie, driveType, { isEnabled, isCapac
         list: inspect.list
       });
       if (detail?.shareUrl) {
+        await upsertResourceDrive(pool, {
+          resourceId: movie.id,
+          provider: driveType,
+          shareUrl: detail.shareUrl,
+          pwdId: detail.pwdId || extractPwdIdFromUrl(detail.shareUrl),
+          fid: detail.fid || null,
+          shareId: detail.shareId || null,
+          sourcePwdId: s.pwd_id || null
+        });
         await pool.query(
-          `UPDATE resources SET ${col} = $1, drive_type = COALESCE(drive_type, $2), status = 'published' WHERE id = $3`,
-          [detail.shareUrl, driveType, movie.id]
+          `UPDATE resources SET drive_type = COALESCE(drive_type, $1), status = 'published', last_harvest_at = NOW() WHERE id = $2`,
+          [driveType, movie.id]
         );
         console.log(`  ✓ 成功挂载 ${cfg.label} 专属链接: ${detail.shareUrl}`);
         return true;
@@ -110,7 +114,7 @@ export async function harvestResourceData(batchSize = 25) {
 
   const primaryQuery = `
     SELECT id, title, category, country, year, score, share_link, share_link_uc, online_play_url, quark_evicted_at
-    FROM resources
+    FROM resources_with_drives
     WHERE has_metadata = TRUE
       AND (is_released IS NULL OR is_released = TRUE)
       AND (
@@ -135,7 +139,7 @@ export async function harvestResourceData(batchSize = 25) {
 
   const overseasQuery = `
     SELECT id, title, category, country, year, score, share_link, share_link_uc, online_play_url, quark_evicted_at
-    FROM resources
+    FROM resources_with_drives
     WHERE has_metadata = TRUE
       AND (is_released IS NULL OR is_released = TRUE)
       AND category IN ('电视剧', '综艺', '动漫')

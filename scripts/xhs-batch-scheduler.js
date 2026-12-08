@@ -184,7 +184,7 @@ async function selectBatchMovies(count) {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       res = await pool.query(`
-        SELECT * FROM resources 
+        SELECT * FROM resources_with_drives 
         WHERE (share_link IS NOT NULL OR share_link_uc IS NOT NULL)
           AND has_metadata = true
           AND poster_url IS NOT NULL

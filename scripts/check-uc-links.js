@@ -1,4 +1,4 @@
-import { getDbPool, closeDbPool } from '../src/lib/db.js';
+import { getDbPool, closeDbPool, markResourceDriveStatus } from '../src/lib/db.js';
 import { inspectAndFilterUcShare } from './auto-harvester.js';
 
 /**
@@ -21,10 +21,12 @@ export async function checkAllUcLinks({ fix = false, concurrency = 5 } = {}) {
   console.log(`===============================================================`);
 
   const res = await pool.query(`
-    SELECT id, title, year, category, share_link_uc, share_link, online_play_url, drive_type
-    FROM resources
-    WHERE share_link_uc IS NOT NULL AND trim(share_link_uc) != ''
-    ORDER BY id
+    SELECT rd.id AS drive_id, rd.resource_id AS id, rd.share_url AS share_link_uc, rd.fid AS uc_fid,
+           rw.title, rw.year, rw.category, rw.share_link, rw.online_play_url, rw.drive_type
+    FROM public.resource_drives rd
+    JOIN public.resources_with_drives rw ON rw.id = rd.resource_id
+    WHERE rd.provider = 'uc' AND rd.status = 'active'
+    ORDER BY rd.resource_id
   `);
 
   const allRows = res.rows;
@@ -91,11 +93,10 @@ export async function checkAllUcLinks({ fix = false, concurrency = 5 } = {}) {
     let clearedCount = 0;
 
     for (const inv of invalidList) {
-      // 如果有夸克链接，降级为单纯夸克，否则降级为在线或 null
       let newDriveType = inv.share_link ? 'quark' : null;
-
+      await markResourceDriveStatus(pool, { id: inv.drive_id, status: 'deleted' });
       await pool.query(
-        `UPDATE resources SET share_link_uc = NULL, drive_type = $1 WHERE id = $2`,
+        `UPDATE resources SET drive_type = $1 WHERE id = $2`,
         [newDriveType, inv.id]
       );
       clearedCount++;

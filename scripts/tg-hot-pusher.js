@@ -21,7 +21,7 @@ export async function runTgHotPusher({ limit = null, priorityTitles = [], closeP
   try {
     const query = `
       SELECT id, title, year, score, intro, poster_url, share_link, share_link_uc, online_play_url, category, actors, last_episode_updated_at
-      FROM resources
+      FROM resources_with_drives
       WHERE has_metadata = TRUE
         AND (is_released IS NULL OR is_released = TRUE)
         AND (
