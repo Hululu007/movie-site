@@ -109,7 +109,7 @@ export async function runAutomationPipeline() {
 
   try {
     const { publishToYunpan1 } = await import('./yunpan1-publisher.js');
-    await publishToYunpan1({ limit: 5, closePool: false });
+    await publishToYunpan1({ limit: 3, closePool: false });
   } catch (bbsErr) {
     console.warn('⚠️ yunpan1.cc 社区发帖异常（不阻断主流程）:', bbsErr.message);
   }

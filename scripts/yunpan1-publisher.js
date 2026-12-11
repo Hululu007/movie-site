@@ -8,6 +8,7 @@ const DEFAULT_FID = '2';
 const TARGET_NAME = 'yunpan1.cc';
 const LOCAL_COOKIE_FILE = 'C:/Users/dy776/.gemini/antigravity/scratch/yunpan1_cookie.txt';
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const POST_INTERVAL_MS = 5 * 60 * 1000; // 每篇固定间隔 5 分钟防风控
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -316,8 +317,8 @@ export async function publishToYunpan1({
       }
 
       if (i < candidates.length - 1) {
-        const delayMs = 15000 + Math.floor(Math.random() * 10000);
-        await sleep(delayMs);
+        console.log('    ⏳ 等待 5 分钟后发布下一篇...');
+        await sleep(POST_INTERVAL_MS);
       }
     }
 

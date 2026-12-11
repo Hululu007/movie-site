@@ -12,7 +12,7 @@ jobs:
   pipeline:
     name: 🚀 巡检、探活、转存与自动化大盘
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: 📥 检出最新代码
