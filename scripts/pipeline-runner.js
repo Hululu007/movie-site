@@ -107,6 +107,13 @@ export async function runAutomationPipeline() {
     console.warn('⚠️ Telegram 公开频道铺量异常（不阻断主流程）:', chErr.message);
   }
 
+  try {
+    const { publishToYunpan1 } = await import('./yunpan1-publisher.js');
+    await publishToYunpan1({ limit: 5, closePool: false });
+  } catch (bbsErr) {
+    console.warn('⚠️ yunpan1.cc 社区发帖异常（不阻断主流程）:', bbsErr.message);
+  }
+
   // 8. 搜索引擎 IndexNow 全网即时推送 (通知必应 / 微软蜘蛛爬取全站)
   console.log('\n[步骤 8/8] 执行搜索引擎 IndexNow 全量页面即时推送...');
   try {
