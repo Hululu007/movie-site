@@ -13,6 +13,18 @@ export function getPublicChannelId() {
   return process.env.TELEGRAM_CHANNEL_ID || '@xkykMoviePan';
 }
 
+export function getTelegramProxyUrl() {
+  if (process.env.GITHUB_ACTIONS === 'true' || process.env.CI === 'true') {
+    return '';
+  }
+  return (
+    process.env.TELEGRAM_PROXY ||
+    process.env.HTTPS_PROXY ||
+    process.env.HTTP_PROXY ||
+    (process.platform === 'win32' ? 'http://127.0.0.1:7897' : '')
+  ).trim();
+}
+
 function escapeHtml(str) {
   if (!str) return '';
   return String(str)
@@ -43,29 +55,40 @@ function buildMovieHashtags(movie) {
 }
 
 /**
- * 统一调用 Telegram Bot POST 接口（优先 fetch 6s 超时，本地代理环境降级 curl）
+ * 统一调用 Telegram Bot API：
+ * - GitHub Actions / CI 环境：严格直连 fetch（无代理）
+ * - 本地环境：自动使用 TELEGRAM_PROXY / HTTPS_PROXY / HTTP_PROXY（Windows 默认 127.0.0.1:7897）通过 curl 访问
  */
-async function telegramPost(token, method, payload) {
+async function telegramRequest(token, method, payload = null) {
   const url = `https://api.telegram.org/bot${token}/${method}`;
-  const body = JSON.stringify(payload);
-  if (!process.env.HTTPS_PROXY && !process.env.HTTP_PROXY) {
+  const isPost = payload !== null;
+  const body = isPost ? JSON.stringify(payload) : undefined;
+  const proxyUrl = getTelegramProxyUrl();
+
+  if (!proxyUrl) {
     try {
       const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        method: isPost ? 'POST' : 'GET',
+        headers: isPost ? { 'Content-Type': 'application/json' } : undefined,
         body,
-        signal: AbortSignal.timeout(6000)
+        signal: AbortSignal.timeout(8000)
       });
       return await res.json();
     } catch {
-      // fall through to curl
+      // fall through to direct curl
     }
   }
+
   const isWin = process.platform === 'win32';
   const cmd = isWin ? 'curl.exe' : 'curl';
-  const args = isWin
-    ? ['-s', '--ssl-no-revoke', '-m', '12', '-X', 'POST', '-H', 'Content-Type: application/json; charset=utf-8', '--data-binary', '@-', url]
-    : ['-s', '-m', '12', '-X', 'POST', '-H', 'Content-Type: application/json; charset=utf-8', '--data-binary', '@-', url];
+  const args = ['-s', '-m', '12'];
+  if (isWin) args.push('--ssl-no-revoke');
+  if (proxyUrl) args.push('-x', proxyUrl);
+  if (isPost) {
+    args.push('-X', 'POST', '-H', 'Content-Type: application/json; charset=utf-8', '--data-binary', '@-');
+  }
+  args.push(url);
+
   const out = execFileSync(cmd, args, { input: body, encoding: 'utf8', timeout: 15000 });
   return JSON.parse(out);
 }
@@ -75,8 +98,7 @@ async function telegramPost(token, method, payload) {
  */
 export async function detectChatId(botToken = getBotToken()) {
   try {
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/getUpdates`);
-    const data = await res.json();
+    const data = await telegramRequest(botToken, 'getUpdates');
     if (!data.ok || !data.result || data.result.length === 0) {
       return null;
     }
@@ -112,7 +134,7 @@ export async function sendTelegramMessage(text, { chatId = null, parseMode = 'HT
   }
 
   try {
-    const data = await telegramPost(token, 'sendMessage', {
+    const data = await telegramRequest(token, 'sendMessage', {
       chat_id: targetChatId,
       text: text,
       parse_mode: parseMode,
@@ -182,7 +204,7 @@ export async function sendMovieCardToTelegram(movie, { chatId = null } = {}) {
 
   try {
     const posterUrl = movie.poster_url || 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?q=80&w=600';
-    const data = await telegramPost(token, 'sendPhoto', {
+    const data = await telegramRequest(token, 'sendPhoto', {
       chat_id: targetChatId,
       photo: posterUrl,
       caption: caption,
@@ -241,7 +263,7 @@ export async function sendCrawlerPostToChannel(movie, { chatId = getPublicChanne
   const caption = lines.join('\n');
 
   const trySendMessageFallback = async () => {
-    const data = await telegramPost(token, 'sendMessage', {
+    const data = await telegramRequest(token, 'sendMessage', {
       chat_id: chatId,
       text: caption,
       parse_mode: 'HTML',
@@ -256,7 +278,7 @@ export async function sendCrawlerPostToChannel(movie, { chatId = getPublicChanne
 
   try {
     if (movie.poster_url) {
-      const data = await telegramPost(token, 'sendPhoto', {
+      const data = await telegramRequest(token, 'sendPhoto', {
         chat_id: chatId,
         photo: movie.poster_url,
         caption,
