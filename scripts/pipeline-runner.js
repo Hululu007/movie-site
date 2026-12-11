@@ -87,8 +87,8 @@ export async function runAutomationPipeline() {
     console.warn('⚠️ 在线播放巡检异常（不阻断主流程）:', err.message);
   }
 
-  // 7. Telegram 影迷群准点推送（每次随机发送 2~3 条，优先最近更新的连载剧集与新挂载资源）
-  console.log('\n[步骤 7/8] 启动 Telegram 影迷群准点广播 (优先最近更新/新挂载资源)...');
+  // 7. Telegram 影迷群准点推送（每次随机发送 2~3 条）+ 公开盘搜频道自动铺量（每次最多 15 条去重）
+  console.log('\n[步骤 7/8] 启动 Telegram 群广播与公开频道铺量...');
   try {
     const { runTgHotPusher } = await import('./tg-hot-pusher.js');
     const priorityTitles = Array.from(new Set([
@@ -98,6 +98,13 @@ export async function runAutomationPipeline() {
     await runTgHotPusher({ priorityTitles, closePool: false });
   } catch (tgErr) {
     console.warn('⚠️ Telegram 群广播异常（不阻断主流程）:', tgErr.message);
+  }
+
+  try {
+    const { publishToPublicChannel } = await import('./tg-channel-publisher.js');
+    await publishToPublicChannel({ limit: 15, closePool: false });
+  } catch (chErr) {
+    console.warn('⚠️ Telegram 公开频道铺量异常（不阻断主流程）:', chErr.message);
   }
 
   // 8. 搜索引擎 IndexNow 全网即时推送 (通知必应 / 微软蜘蛛爬取全站)

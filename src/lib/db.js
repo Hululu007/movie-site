@@ -289,3 +289,31 @@ export async function markResourceDriveStatus(pool, {
   return res.rows[0] || null;
 }
 
+/**
+ * 记录外站/公开频道链接提交台账，用于去重与收录追踪
+ */
+export async function recordDriveSubmission(pool, {
+  resourceId,
+  driveId = null,
+  platform,
+  targetName,
+  submittedUrl = null,
+  externalRef = null,
+  status = 'submitted'
+}) {
+  const res = await pool.query(
+    `INSERT INTO public.drive_submissions (
+       resource_id, drive_id, platform, target_name, submitted_url, external_ref, status
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (resource_id, platform, target_name) DO UPDATE SET
+       drive_id = EXCLUDED.drive_id,
+       submitted_url = EXCLUDED.submitted_url,
+       external_ref = EXCLUDED.external_ref,
+       status = EXCLUDED.status,
+       submitted_at = NOW()
+     RETURNING *`,
+    [resourceId, driveId, platform, targetName, submittedUrl, externalRef, status]
+  );
+  return res.rows[0];
+}
+

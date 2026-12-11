@@ -1,11 +1,73 @@
 /**
  * Telegram 官方频道 / 影迷交流群 每日自动推片机器人服务
  */
+import { execFileSync } from 'child_process';
 
 const DEFAULT_BOT_TOKEN = '9105332535:AAEyAFqc0TFyWQysqF_TfVQpMMDkPT8tT58';
 
 export function getBotToken() {
   return process.env.TELEGRAM_BOT_TOKEN || DEFAULT_BOT_TOKEN;
+}
+
+export function getPublicChannelId() {
+  return process.env.TELEGRAM_CHANNEL_ID || '@xkykMoviePan';
+}
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildMovieHashtags(movie) {
+  const title = movie.title || '最新热播佳作';
+  const cleanTitleTag = title.replace(/[\s·:：\-—_—\(\)（）\+]/g, '');
+  const tagList = [`#${cleanTitleTag}`, `#${movie.category || '电影'}`];
+  if (movie.year) tagList.push(`#${movie.year}年`);
+
+  if (Array.isArray(movie.tags)) {
+    movie.tags.slice(0, 3).forEach(t => {
+      const cleanT = String(t).replace(/[\s·:：\-]/g, '');
+      if (cleanT && !tagList.includes(`#${cleanT}`)) tagList.push(`#${cleanT}`);
+    });
+  }
+
+  if (movie.share_link_uc) tagList.push('#UC网盘');
+  if (movie.share_link) tagList.push('#夸克网盘');
+  if (movie.online_play_url) tagList.push('#在线播放');
+  tagList.push('#4K原盘', '#影视资源');
+  return tagList.join(' ');
+}
+
+/**
+ * 统一调用 Telegram Bot POST 接口（优先 fetch 6s 超时，本地代理环境降级 curl）
+ */
+async function telegramPost(token, method, payload) {
+  const url = `https://api.telegram.org/bot${token}/${method}`;
+  const body = JSON.stringify(payload);
+  if (!process.env.HTTPS_PROXY && !process.env.HTTP_PROXY) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        signal: AbortSignal.timeout(6000)
+      });
+      return await res.json();
+    } catch {
+      // fall through to curl
+    }
+  }
+  const isWin = process.platform === 'win32';
+  const cmd = isWin ? 'curl.exe' : 'curl';
+  const args = isWin
+    ? ['-s', '--ssl-no-revoke', '-m', '12', '-X', 'POST', '-H', 'Content-Type: application/json; charset=utf-8', '--data-binary', '@-', url]
+    : ['-s', '-m', '12', '-X', 'POST', '-H', 'Content-Type: application/json; charset=utf-8', '--data-binary', '@-', url];
+  const out = execFileSync(cmd, args, { input: body, encoding: 'utf8', timeout: 15000 });
+  return JSON.parse(out);
 }
 
 /**
@@ -50,18 +112,13 @@ export async function sendTelegramMessage(text, { chatId = null, parseMode = 'HT
   }
 
   try {
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: targetChatId,
-        text: text,
-        parse_mode: parseMode,
-        disable_web_page_preview: false
-      })
+    const data = await telegramPost(token, 'sendMessage', {
+      chat_id: targetChatId,
+      text: text,
+      parse_mode: parseMode,
+      disable_web_page_preview: false
     });
-    const data = await res.json();
-    return data.ok;
+    return Boolean(data.ok);
   } catch (err) {
     console.error('❌ 发送 TG 消息失败:', err.message);
     return false;
@@ -93,30 +150,7 @@ export async function sendMovieCardToTelegram(movie, { chatId = null } = {}) {
   const intro = movie.intro ? movie.intro.slice(0, 100) + '...' : '高清原盘无损转存，免广告在线极速秒播。';
   const siteUrl = `https://xkykmovie.com/movie/${movie.id}`;
 
-  // 构造规范化可检索的 Telegram 标签 (#片名 #类型 #年份 #渠道 #画质)
-  const cleanTitleTag = title.replace(/[\s·:：\-—_—\(\)（）\+]/g, '');
-  const tagList = [
-    `#${cleanTitleTag}`,
-    `#${movie.category || '电影'}`
-  ];
-
-  if (year) tagList.push(`#${year}年`);
-
-  // 题材流派标签
-  if (Array.isArray(movie.tags)) {
-    movie.tags.slice(0, 3).forEach(t => {
-      const cleanT = t.replace(/[\s·:：\-]/g, '');
-      if (cleanT && !tagList.includes(`#${cleanT}`)) tagList.push(`#${cleanT}`);
-    });
-  }
-
-  // 网盘与播放渠道检索标签
-  if (movie.share_link_uc) tagList.push('#UC网盘');
-  if (movie.share_link) tagList.push('#夸克网盘');
-  if (movie.online_play_url) tagList.push('#在线播放');
-  tagList.push('#4K原盘', '#星光影库');
-
-  const hashtagsText = tagList.join(' ');
+  const hashtagsText = `${buildMovieHashtags(movie)} #星光影库`;
 
   const caption = `🎬 <b>【每日热映·4K高清推荐】</b>\n` +
     `━━━━━━━━━━━━━━━\n` +
@@ -148,24 +182,98 @@ export async function sendMovieCardToTelegram(movie, { chatId = null } = {}) {
 
   try {
     const posterUrl = movie.poster_url || 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?q=80&w=600';
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: targetChatId,
-        photo: posterUrl,
-        caption: caption,
-        parse_mode: 'HTML',
-        reply_markup: {
-          inline_keyboard: inlineButtons
-        }
-      })
+    const data = await telegramPost(token, 'sendPhoto', {
+      chat_id: targetChatId,
+      photo: posterUrl,
+      caption: caption,
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: inlineButtons
+      }
     });
-    const data = await res.json();
-    return data.ok;
+    return Boolean(data.ok);
   } catch (err) {
     console.warn(`⚠️ 发送电影《${title}》海报至 TG 异常:`, err.message);
     // 降级为纯文本
     return sendTelegramMessage(caption, { chatId: targetChatId });
+  }
+}
+
+/**
+ * 面向公开频道（如 @xkykMoviePan）的爬虫友好推片格式：
+ * 正文直接明文露出网盘分享链接，确保 PanSou / PanHub / 下游爬虫可直接从 t.me/s/ 解析收录
+ */
+export async function sendCrawlerPostToChannel(movie, { chatId = getPublicChannelId() } = {}) {
+  const token = getBotToken();
+  const quarkUrl = (movie.share_link || '').trim();
+  const ucUrl = (movie.share_link_uc || '').trim();
+  if (quarkUrl.length <= 10 && ucUrl.length <= 10) {
+    return { ok: false, reason: 'no_drive_link' };
+  }
+
+  const title = movie.title || '精选热播影视';
+  const year = movie.year || '';
+  const category = movie.category || '电影';
+  const score = movie.score ? `★ ${Number(movie.score).toFixed(1)}` : '★ 8.0+';
+  const seriesPart = (category === '电视剧' || category === '综艺' || category === '动漫')
+    ? (movie.is_finished
+      ? (movie.total_episodes ? ` | 全${movie.total_episodes}集` : ' | 已完结')
+      : (movie.current_episode ? ` | 更新至第${movie.current_episode}集` : ' | 连载中'))
+    : '';
+  const actors = movie.actors ? escapeHtml(movie.actors.slice(0, 60)) : '';
+  const introRaw = movie.intro ? movie.intro.replace(/\s+/g, ' ').trim() : '';
+  const intro = introRaw ? escapeHtml(introRaw.slice(0, 90)) + (introRaw.length > 90 ? '...' : '') : '';
+  const siteUrl = `https://xkykmovie.com/movie/${movie.id}`;
+
+  const lines = [
+    `🎬 <b>《${escapeHtml(title)}》${year ? ` (${year})` : ''} 4K超清原盘</b>`,
+    `⭐ ${score} | 📂 ${escapeHtml(category)}${seriesPart}`
+  ];
+  if (actors) lines.push(`👥 主演：${actors}`);
+  if (intro) lines.push(`📖 简介：${intro}`);
+  lines.push('');
+  if (quarkUrl.length > 10) lines.push(`夸克网盘：${quarkUrl}`);
+  if (ucUrl.length > 10) lines.push(`UC网盘：${ucUrl}`);
+  lines.push(`在线观看：${siteUrl}`);
+  lines.push('');
+  lines.push(buildMovieHashtags(movie));
+
+  const caption = lines.join('\n');
+
+  const trySendMessageFallback = async () => {
+    const data = await telegramPost(token, 'sendMessage', {
+      chat_id: chatId,
+      text: caption,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true
+    });
+    return {
+      ok: Boolean(data.ok),
+      messageId: data.result?.message_id || null,
+      error: data.description || null
+    };
+  };
+
+  try {
+    if (movie.poster_url) {
+      const data = await telegramPost(token, 'sendPhoto', {
+        chat_id: chatId,
+        photo: movie.poster_url,
+        caption,
+        parse_mode: 'HTML'
+      });
+      if (data.ok) {
+        return {
+          ok: true,
+          messageId: data.result?.message_id || null,
+          error: null
+        };
+      }
+      console.warn(`⚠️ [${chatId}] sendPhoto 未通过 (${data.description || 'unknown'})，降级为纯文本推送《${title}》`);
+    }
+    return await trySendMessageFallback();
+  } catch (err) {
+    console.warn(`⚠️ [${chatId}] 发送《${title}》异常，尝试纯文本降级:`, err.message);
+    return await trySendMessageFallback().catch(e => ({ ok: false, messageId: null, error: e.message }));
   }
 }

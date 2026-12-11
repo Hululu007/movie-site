@@ -17,7 +17,7 @@ export async function runBatchTgBroadcast() {
   // 查询全库所有已挂载网盘转存（UC 或 夸克）的已就绪影视（严格排除无资源条目）
   const query = `
     SELECT id, title, year, score, intro, poster_url, share_link, share_link_uc, online_play_url, category, actors
-    FROM resources
+    FROM resources_with_drives
     WHERE has_metadata = TRUE AND (
       (share_link IS NOT NULL AND LENGTH(TRIM(share_link)) > 10) 
       OR (share_link_uc IS NOT NULL AND LENGTH(TRIM(share_link_uc)) > 10)
