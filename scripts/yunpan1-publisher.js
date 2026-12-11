@@ -93,10 +93,11 @@ export async function fetchPostFormState(cookie, fid = DEFAULT_FID) {
   const res = await discuzRequest(`/forum.php?mod=post&action=newthread&fid=${fid}`, { method: 'GET', cookie });
   const html = res.body || '';
 
-  if (/seccode|secqaa|captcha|验证码/i.test(html) && /seccodeverify|secanswer/i.test(html)) {
+  if (/name=["'](?:seccodeverify|secanswer)["']/i.test(html)) {
     return { ok: false, reason: 'captcha_detected' };
   }
-  if (/您还未登录|member\.php\?mod=logging&amp;action=login|抱歉，您尚未登录/i.test(html)) {
+  const discuzUid = html.match(/discuz_uid\s*=\s*['"](\d+)['"]/)?.[1] || '0';
+  if (discuzUid === '0' || /抱歉，您尚未登录|您还未登录/i.test(html)) {
     return { ok: false, reason: 'not_logged_in' };
   }
 
