@@ -314,3 +314,61 @@ export async function sendDingTalkCapacityAlert({
     return null;
   }
 }
+
+/**
+ * 4. 发送 yunpan1.cc 社区 Cookie 失效告警 (@丁一 提醒)
+ */
+export async function sendDingTalkYunpan1ExpiredAlert({
+  reason = 'not_logged_in',
+  detail = ''
+} = {}) {
+  const finalUrl = getSignedUrl();
+  const config = getConfig();
+  const now = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
+
+  const reasonLabelMap = {
+    not_logged_in: '登录态失效 / Cookie 已过期',
+    missing_formhash: '发帖页面异常（未解析到 formhash）',
+    captcha_detected: '触发论坛验证码 / 安全验证拦截'
+  };
+  const reasonText = reasonLabelMap[reason] || reason;
+
+  const text = `
+## <font color="#FF0000">🚨【告警·yunpan1.cc 社区发帖凭证失效】</font>
+---
+**📅 告警时间**: ${now}  
+**🌐 目标社区**: **yunpan1.cc 影视板块 (fid=2)**  
+**❌ 异常原因**: <font color="#FF0000">**${reasonText}**</font>${detail ? `\n**📝 补充信息**: ${detail}` : ''}  
+**👤 需处理负责人**: @${config.alertPhone} (丁一)
+
+---
+### 📋 **恢复指引（1 分钟完成）**:
+1. 在浏览器重新登录 \`https://yunpan1.cc\`，F12 复制请求的 \`Copy as cURL\` 或 \`Cookie\`；
+2. 双击运行 \`C:\\bat\\MovieSite.bat\` 打开本地控制台；
+3. 在顶部 **「Cookie 识别与一键提交」** 面板粘贴并点击 **「验证并保存提交」**，即可自动更新本地与 GitHub Secret（\`YUNPAN1_COOKIE\`）！
+`;
+
+  const payload = {
+    msgtype: 'markdown',
+    markdown: {
+      title: `🚨 yunpan1.cc Cookie 失效通知 @${config.alertName}`,
+      text: text.trim()
+    },
+    at: {
+      atMobiles: [config.alertPhone],
+      isAtAll: false
+    }
+  };
+
+  try {
+    const res = await fetch(finalUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return await res.json();
+  } catch (err) {
+    console.error('发送 yunpan1.cc 钉钉告警失败:', err.message);
+    return null;
+  }
+}

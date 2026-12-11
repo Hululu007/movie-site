@@ -3,6 +3,7 @@ import path from 'path';
 import { execSync } from 'child_process';
 import { getTransferSettings } from '../src/lib/db.js';
 import { sendDingTalkExpiredAlert, sendDingTalkCapacityAlert } from './dingtalk-service.js';
+import { checkYunpan1CookieHealth } from './yunpan1-publisher.js';
 
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
@@ -192,6 +193,21 @@ export async function checkDriveCookies() {
       console.log('📢 已向钉钉群精准发送 @丁一 红色告警');
     } catch (err) {
       console.error('钉钉告警发送失败:', err.message);
+    }
+  }
+
+  // 3. 巡检 yunpan1.cc 社区发帖凭证（失效仅告警，不阻断网盘主流程）
+  const yunpan1Health = await checkYunpan1CookieHealth(undefined, { notifyOnFailure: true }).catch(err => ({
+    configured: true,
+    ok: false,
+    reason: err.message
+  }));
+  report.yunpan1 = yunpan1Health;
+  if (yunpan1Health.configured) {
+    if (yunpan1Health.ok) {
+      console.log(`🟢 yunpan1.cc 发帖 Cookie 正常 (formhash=${yunpan1Health.formhash})`);
+    } else {
+      console.warn(`🚨 yunpan1.cc 发帖 Cookie 失效 (${yunpan1Health.reason})，已发送钉钉告警！`);
     }
   }
 

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import { execFileSync } from 'child_process';
 import { getDbPool, recordDriveSubmission } from '../src/lib/db.js';
+import { sendDingTalkYunpan1ExpiredAlert } from './dingtalk-service.js';
 
 const BASE_URL = 'https://yunpan1.cc';
 const DEFAULT_FID = '2';
@@ -112,6 +113,33 @@ export async function fetchPostFormState(cookie, fid = DEFAULT_FID) {
     || String(Math.floor(Date.now() / 1000));
 
   return { ok: true, formhash, posttime };
+}
+
+/**
+ * 校验 yunpan1.cc Cookie 有效性与可发帖权限；可选在失效时推送钉钉告警
+ */
+export async function checkYunpan1CookieHealth(cookie = getYunpan1Cookie(), { notifyOnFailure = false } = {}) {
+  if (!cookie) {
+    return { configured: false, ok: false, reason: 'not_configured' };
+  }
+  try {
+    const state = await fetchPostFormState(cookie);
+    if (!state.ok && notifyOnFailure) {
+      await sendDingTalkYunpan1ExpiredAlert({
+        reason: state.reason,
+        detail: '定时健康巡检检测到 yunpan1.cc 发帖会话不可用'
+      }).catch(() => {});
+    }
+    return { configured: true, ...state };
+  } catch (err) {
+    if (notifyOnFailure) {
+      await sendDingTalkYunpan1ExpiredAlert({
+        reason: 'request_error',
+        detail: err.message
+      }).catch(() => {});
+    }
+    return { configured: true, ok: false, reason: 'request_error', error: err.message };
+  }
 }
 
 export function buildDiscuzPost(movie) {
@@ -255,6 +283,10 @@ export async function publishToYunpan1({
       const formState = await fetchPostFormState(cookie, fid);
       if (!formState.ok) {
         console.warn(`  🛑 终止发帖 (${formState.reason})：请检查 Cookie 是否失效或是否触发了论坛验证码`);
+        await sendDingTalkYunpan1ExpiredAlert({
+          reason: formState.reason,
+          detail: `在尝试发布第 ${i + 1} 篇帖子《${m.title}》时拦截中止`
+        }).catch(() => {});
         break;
       }
 
@@ -306,12 +338,13 @@ if (process.argv[1]?.endsWith('yunpan1-publisher.js')) {
   const limit = limitArg ? (parseInt(limitArg.split('=')[1], 10) || 5) : 5;
 
   if (checkCookie) {
+    const notify = args.includes('--notify');
     const c = getYunpan1Cookie();
     if (!c) {
       console.error('❌ 未找到 YUNPAN1_COOKIE 或本地 yunpan1_cookie.txt');
       process.exit(1);
     }
-    fetchPostFormState(c).then(r => {
+    checkYunpan1CookieHealth(c, { notifyOnFailure: notify }).then(r => {
       console.log('COOKIE_CHECK:', r);
       process.exit(r.ok ? 0 : 1);
     });
