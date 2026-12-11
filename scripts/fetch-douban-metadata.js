@@ -85,7 +85,7 @@ export async function fetchDoubanMetadata(limit = 50) {
   for (const m of results) {
     try {
       const checkRes = await pool.query(
-        'SELECT id, title, score, poster_url, share_link, share_link_uc FROM resources WHERE title = $1 LIMIT 1',
+        'SELECT id, title, score, poster_url FROM resources WHERE title = $1 LIMIT 1',
         [m.title]
       );
 

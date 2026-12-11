@@ -1,7 +1,8 @@
 import { execSync } from 'child_process';
-import { getDbPool } from '../src/lib/db.js';
+import { getDbPool, upsertResourceDrive } from '../src/lib/db.js';
 import {
   BROWSER_UA,
+  extractPwdIdFromUrl,
   getDriveCookie,
   searchDriveShares,
   inspectDriveShare,
@@ -111,13 +112,20 @@ export async function deleteQuarkShares(shareIds = []) {
 // ===============================================================
 export async function syncMovieToDatabase(pool, title, year, category, ucLink) {
   const existRes = await pool.query(
-    'SELECT id, title, share_link_uc FROM resources WHERE title ILIKE $1 LIMIT 1',
+    'SELECT id, title, share_link_uc FROM resources_with_drives WHERE title ILIKE $1 LIMIT 1',
     [`%${title}%`]
   );
   if (existRes.rows.length > 0) {
     const row = existRes.rows[0];
-    await pool.query('UPDATE resources SET share_link_uc = $1 WHERE id = $2', [ucLink, row.id]);
-    return row;
+    if (ucLink) {
+      await upsertResourceDrive(pool, {
+        resourceId: row.id,
+        provider: 'uc',
+        shareUrl: ucLink,
+        pwdId: extractPwdIdFromUrl(ucLink)
+      });
+    }
+    return { ...row, share_link_uc: ucLink || row.share_link_uc };
   }
 
   const sUrl = `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(title)}&language=zh-CN&page=1`;
@@ -155,15 +163,24 @@ export async function syncMovieToDatabase(pool, title, year, category, ucLink) {
   const insertSql = `
     INSERT INTO resources (
       title, original_title, poster_url, category, tags, year, score, actors, 
-      intro, drive_type, share_link_uc, country, stills, reviews
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-    RETURNING id, title, category, year, share_link_uc;
+      intro, country, stills, reviews
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+    RETURNING id, title, category, year;
   `;
   const insRes = await pool.query(insertSql, [
     realTitle, original_title, poster_url, category, genres, realYear, score,
-    actors, intro, 'uc', ucLink, country, JSON.stringify(stills), JSON.stringify(reviews)
+    actors, intro, country, JSON.stringify(stills), JSON.stringify(reviews)
   ]);
-  return insRes.rows[0];
+  const inserted = insRes.rows[0];
+  if (ucLink) {
+    await upsertResourceDrive(pool, {
+      resourceId: inserted.id,
+      provider: 'uc',
+      shareUrl: ucLink,
+      pwdId: extractPwdIdFromUrl(ucLink)
+    });
+  }
+  return { ...inserted, share_link_uc: ucLink };
 }
 
 // 调度主流程：按 10:1 电影优先策略自动转存

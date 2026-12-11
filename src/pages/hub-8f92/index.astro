@@ -298,6 +298,49 @@ const categories = ['全部', '电影', '电视剧', '综艺', '动漫', '纪录
         </div>
       </section>
 
+      <!-- 外站分发与收录监控看板 (Distribution & Cookie Health Dashboard) -->
+      <section class="bg-slate-900/75 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800/80 pb-3.5">
+          <div class="flex items-center gap-3">
+            <div class="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
+              </svg>
+            </div>
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 class="text-sm font-bold text-white tracking-wide">外站分发与收录监控看板</h3>
+                <span id="distEligibleBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono bg-sky-500/10 text-sky-300 border border-sky-500/30">
+                  可分发活跃网盘片源 -- 部
+                </span>
+              </div>
+              <p class="text-[11px] text-slate-400 mt-0.5">实时追踪 @xkykMoviePan 与 yunpan1.cc 发帖进度、外站原帖直达与 Cookie 巡检状态</p>
+            </div>
+          </div>
+          <button id="refreshDistributionBtn" type="button" class="self-start sm:self-auto inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 transition cursor-pointer">
+            <span>🔄 刷新分发看板</span>
+          </button>
+        </div>
+
+        <div id="distChannelsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-4 text-xs text-slate-400 animate-pulse">正在加载分发渠道进度...</div>
+        </div>
+
+        <div id="distCookieBar" class="bg-slate-950/60 border border-slate-800 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+          <span>正在读取凭证巡检快照...</span>
+        </div>
+
+        <div class="bg-slate-950/50 border border-slate-800/80 rounded-xl overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-slate-800/80 flex items-center justify-between text-xs">
+            <span class="font-semibold text-slate-200">最近分发动态（最新 15 条）</span>
+            <span id="distRecentCountBadge" class="text-[11px] text-slate-400 font-mono">-- 条</span>
+          </div>
+          <div id="distRecentList" class="divide-y divide-slate-800/60 max-h-56 overflow-y-auto text-xs">
+            <div class="px-4 py-6 text-center text-slate-500">正在加载最近发帖台账...</div>
+          </div>
+        </div>
+      </section>
+
       <!-- 真实访问量与网盘转存转化率大盘 (Traffic & Conversion Rate Analytics) -->
       <section class="bg-gradient-to-b from-slate-900/90 to-slate-900/50 border border-slate-800 rounded-2xl p-5 space-y-5 shadow-xl">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800/80 pb-4">
@@ -3224,11 +3267,130 @@ const categories = ['全部', '电影', '电视剧', '综艺', '动漫', '纪录
 
       loadUserTrackingList(1);
 
+      async function loadDistributionDashboard() {
+        const gridEl = document.getElementById('distChannelsGrid');
+        const cookieBarEl = document.getElementById('distCookieBar');
+        const recentEl = document.getElementById('distRecentList');
+        const eligibleBadgeEl = document.getElementById('distEligibleBadge');
+        const recentCountBadgeEl = document.getElementById('distRecentCountBadge');
+        if (!gridEl || !cookieBarEl || !recentEl) return;
+
+        try {
+          const res = await fetch('/api/admin/distribution', { cache: 'no-store' });
+          const json = await res.json();
+          if (!json.success || !json.data) throw new Error(json.error || '获取分发看板数据失败');
+
+          const d = json.data;
+          const eligibleTotal = Number(d.eligible_total || 0);
+          if (eligibleBadgeEl) eligibleBadgeEl.textContent = `可分发活跃网盘片源 ${eligibleTotal} 部`;
+
+          const channels = Array.isArray(d.channels) ? d.channels : [];
+          gridEl.innerHTML = channels.map(ch => {
+            const isTg = ch.platform === 'tg_channel';
+            const title = isTg ? `TG 公开频道 (${ch.target_name})` : `${ch.target_name} 影视论坛`;
+            const targetUrl = isTg
+              ? `https://t.me/s/${String(ch.target_name || '').replace(/^@/, '')}`
+              : 'https://yunpan1.cc/forum.php?mod=forumdisplay&fid=2';
+            const submitted = Number(ch.submitted_count || 0);
+            const pending = Number(ch.pending_count || 0);
+            const pct = eligibleTotal > 0 ? Math.min(100, Math.round((submitted / eligibleTotal) * 1000) / 10) : 0;
+            const barClass = isTg ? 'from-sky-500 to-cyan-400' : 'from-emerald-500 to-teal-400';
+
+            return `
+              <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-semibold text-slate-100">${escHtml(title)}</span>
+                  <a href="${escHtml(targetUrl)}" target="_blank" rel="noopener noreferrer" class="text-[11px] text-sky-400 hover:underline font-mono">打开渠道 ↗</a>
+                </div>
+                <div class="flex items-baseline justify-between gap-2 text-xs">
+                  <div>
+                    <span class="text-xl font-bold text-white font-mono">${submitted}</span>
+                    <span class="text-slate-400 ml-1">已发</span>
+                    <span class="text-slate-500 mx-1.5">/</span>
+                    <span class="font-mono text-amber-300">${pending}</span>
+                    <span class="text-slate-400 ml-1">待发</span>
+                  </div>
+                  <span class="text-xs font-mono text-emerald-300">${pct}%</span>
+                </div>
+                <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                  <div class="h-full rounded-full bg-gradient-to-r ${barClass}" style="width: ${pct}%"></div>
+                </div>
+                <div class="text-[10px] text-slate-500 font-mono">
+                  最近发布: ${ch.last_submitted_at ? formatTrackTime(ch.last_submitted_at) : '暂无记录'}
+                </div>
+              </div>
+            `;
+          }).join('') || '<div class="text-xs text-slate-500">暂无分发渠道数据</div>';
+
+          const cs = d.cookie_status;
+          if (!cs) {
+            cookieBarEl.innerHTML = `<span class="text-slate-400">尚未记录 Cookie 巡检快照（等待下一次凭证巡检自动写入）</span>`;
+          } else {
+            const pill = (name, ok, detail) => `
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-mono text-[11px] ${
+                ok
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                  : 'bg-rose-500/10 text-rose-300 border-rose-500/30'
+              }" title="${escHtml(detail || '')}">
+                <span>${ok ? '🟢' : '🔴'}</span>
+                <span>${escHtml(name)}</span>
+                ${detail ? `<span class="text-[10px] opacity-80">${escHtml(detail)}</span>` : ''}
+              </span>
+            `;
+            const qDetail = cs.quark?.ok ? `余 ${cs.quark.freeGB}GB` : (cs.quark?.message || '异常');
+            const ucDetail = cs.uc?.ok ? `正常` : (cs.uc?.message || '异常');
+            const y1Detail = cs.yunpan1?.configured ? (cs.yunpan1?.ok ? '有效' : (cs.yunpan1?.reason || '失效')) : '未配置';
+            cookieBarEl.innerHTML = `
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-slate-300 font-medium">凭证健康快照：</span>
+                ${pill('夸克', Boolean(cs.quark?.ok), qDetail)}
+                ${pill('UC', Boolean(cs.uc?.ok), ucDetail)}
+                ${pill('yunpan1.cc', Boolean(cs.yunpan1?.ok), y1Detail)}
+              </div>
+              <span class="text-[10px] text-slate-500 font-mono">巡检时间: ${formatTrackTime(cs.checked_at)}</span>
+            `;
+          }
+
+          const recent = (Array.isArray(d.recent) ? d.recent : []).slice(0, 15);
+          if (recentCountBadgeEl) recentCountBadgeEl.textContent = `${recent.length} 条`;
+          if (recent.length === 0) {
+            recentEl.innerHTML = `<div class="px-4 py-6 text-center text-slate-500">暂无分发记录</div>`;
+          } else {
+            recentEl.innerHTML = recent.map(item => {
+              const isTg = item.platform === 'tg_channel';
+              const tagClass = isTg
+                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+              return `
+                <div class="px-4 py-2 flex items-center justify-between gap-3 hover:bg-slate-900/60">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="px-1.5 py-0.5 rounded border text-[10px] font-mono flex-shrink-0 ${tagClass}">${escHtml(item.target_name)}</span>
+                    <a href="/movie/${escHtml(item.resource_id)}" target="_blank" class="text-slate-200 hover:text-orange-400 truncate font-medium">
+                      《${escHtml(item.title)}》${item.year ? ` (${escHtml(item.year)})` : ''}
+                    </a>
+                  </div>
+                  <div class="flex items-center gap-3 flex-shrink-0">
+                    <span class="text-[10px] text-slate-500 font-mono hidden sm:inline">${formatTrackTime(item.submitted_at)}</span>
+                    ${item.post_url ? `<a href="${escHtml(item.post_url)}" target="_blank" rel="noopener noreferrer" class="text-[11px] text-sky-400 hover:underline font-mono">查看原帖 ↗</a>` : ''}
+                  </div>
+                </div>
+              `;
+            }).join('');
+          }
+        } catch (err) {
+          gridEl.innerHTML = `<div class="text-xs text-rose-400">加载分发看板失败: ${escHtml(err.message)}</div>`;
+        }
+      }
+
+      document.getElementById('refreshDistributionBtn')?.addEventListener('click', loadDistributionDashboard);
+      loadDistributionDashboard();
+
       // 开启静默轮询（每 25 秒在标签页处于前台时自动刷新）
       setInterval(() => {
         if (!document.hidden) {
           fetchLiveResources();
           refreshLiveAnalytics(false);
+          loadDistributionDashboard();
         }
       }, 25000);
     </script>

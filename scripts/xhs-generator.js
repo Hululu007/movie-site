@@ -16,7 +16,7 @@ if (!fs.existsSync(OUTPUT_DIR)) {
  */
 export async function getMovieData(keyword) {
   const pool = getDbPool();
-  let query = 'SELECT * FROM resources ';
+  let query = 'SELECT * FROM resources_with_drives ';
   const params = [];
   if (keyword) {
     query += 'WHERE title ILIKE $1 LIMIT 1';

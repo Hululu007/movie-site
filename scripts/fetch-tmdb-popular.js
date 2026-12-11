@@ -1,20 +1,12 @@
 import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
-import pg from 'pg';
-const { Pool } = pg;
+import { getDbPool } from '../src/lib/db.js';
 
 const TMDB_API_KEY = process.env.TMDB_API_KEY || 'fc3786eb5ea9d4b8c8b09cc89df373b4';
 
 // 数据库连接池
-const pool = new Pool({
-  host: process.env.SUPABASE_DB_HOST || 'aws-0-ap-south-1.pooler.supabase.com',
-  port: parseInt(process.env.SUPABASE_DB_PORT || '5432'),
-  database: process.env.SUPABASE_DB_NAME || 'postgres',
-  user: process.env.SUPABASE_DB_USER || 'postgres.oncktqesgpjsilngtcok',
-  password: process.env.SUPABASE_DB_PASSWORD || '1314521qaz+1s+supabase',
-  ssl: { rejectUnauthorized: false },
-});
+const pool = getDbPool();
 
 function fetchJson(url) {
   try {
@@ -89,11 +81,10 @@ async function main() {
         }
 
         const poster_url = m.poster_path ? `https://image.tmdb.org/t/p/w500${m.poster_path}` : null;
-        const shareLink = `https://pan.quark.cn/s/sample_tmdb_${m.id}`;
-        
+
         await client.query(`
-          INSERT INTO resources (title, original_title, poster_url, category, tags, year, score, actors, intro, drive_type, share_link)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
+          INSERT INTO resources (title, original_title, poster_url, category, tags, year, score, actors, intro)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
         `, [
           m.title,
           m.original_title,
@@ -103,9 +94,7 @@ async function main() {
           parseInt(m.year) || 2024,
           m.score,
           'TMDB 官方热榜',
-          m.overview,
-          'quark',
-          shareLink
+          m.overview
         ]);
 
         console.log(`[${i + 1}/${popularMovies.length}] ✅ [入库成功] 《${m.title}》 (${m.year}) ★${m.score}`);

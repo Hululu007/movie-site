@@ -1,6 +1,7 @@
 import fs from 'fs';
-import { getDbPool } from '../src/lib/db.js';
-import { searchPublicShares, inspectAndFilterUcShare, saveAndShareUc } from './auto-harvester.js';
+import { getDbPool, upsertResourceDrive } from '../src/lib/db.js';
+import { searchPublicShares, inspectAndFilterUcShare, saveAndShareUcDetail } from './auto-harvester.js';
+import { extractPwdIdFromUrl } from './drive-client.js';
 import { searchCmsStream } from './online-play-monitor.js';
 
 const TMDB_API_KEY = process.env.TMDB_API_KEY || 'fc3786eb5ea9d4b8c8b09cc89df373b4';
@@ -83,7 +84,7 @@ export async function runHarvest2026AndShows() {
   for (const v of VARIETY_SHOWS) {
     console.log(`\n🔍 正在检索并录入综艺: 《${v.title}》...`);
     // 检查库中是否已有
-    const existRes = await pool.query('SELECT id, title, share_link_uc, online_play_url FROM resources WHERE title ILIKE $1 LIMIT 1', [`%${v.title}%`]);
+    const existRes = await pool.query('SELECT id, title, share_link_uc, online_play_url FROM resources_with_drives WHERE title ILIKE $1 LIMIT 1', [`%${v.title}%`]);
     let resourceId = existRes.rows[0]?.id;
 
     if (!resourceId) {
@@ -91,8 +92,8 @@ export async function runHarvest2026AndShows() {
       const insertQuery = `
         INSERT INTO resources (
           title, original_title, category, tags, year, score, actors, intro, country, 
-          poster_url, stills, is_finished, current_episode, total_episodes, drive_type, views, saves
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+          poster_url, stills, is_finished, current_episode, total_episodes, views, saves
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
         RETURNING id;
       `;
       const values = [
@@ -110,7 +111,6 @@ export async function runHarvest2026AndShows() {
         v.is_finished,
         v.episodes,
         v.episodes,
-        'UC网盘',
         Math.floor(Math.random() * 500) + 120,
         Math.floor(Math.random() * 200) + 45
       ];
@@ -122,7 +122,7 @@ export async function runHarvest2026AndShows() {
     }
 
     // 探活在线切片
-    const currentRec = (await pool.query('SELECT online_play_url, share_link_uc FROM resources WHERE id = $1', [resourceId])).rows[0];
+    const currentRec = (await pool.query('SELECT online_play_url, share_link_uc FROM resources_with_drives WHERE id = $1', [resourceId])).rows[0];
     if (!currentRec.online_play_url) {
       const stream = await searchCmsStream(v.title);
       if (stream) {
@@ -138,10 +138,18 @@ export async function runHarvest2026AndShows() {
       for (const s of shares.slice(0, 5)) {
         const inspect = await inspectAndFilterUcShare(s.pwd_id);
         if (inspect.pass) {
-          const myUcLink = await saveAndShareUc(v.title, 2024, '综艺', s.pwd_id, inspect.stoken, inspect.list);
-          if (myUcLink) {
-            await pool.query('UPDATE resources SET share_link_uc = $1, drive_type = \'夸克+UC双网盘\' WHERE id = $2', [myUcLink, resourceId]);
-            console.log(`  🎉 成功转存至 UC 个人盘并生成专属分佣链接: ${myUcLink}`);
+          const detail = await saveAndShareUcDetail(v.title, 2024, '综艺', s.pwd_id, inspect.stoken, inspect.list);
+          if (detail?.shareUrl) {
+            await upsertResourceDrive(pool, {
+              resourceId,
+              provider: 'uc',
+              shareUrl: detail.shareUrl,
+              pwdId: detail.pwdId || extractPwdIdFromUrl(detail.shareUrl),
+              fid: detail.fid || null,
+              shareId: detail.shareId || null,
+              sourcePwdId: s.pwd_id || null
+            });
+            console.log(`  🎉 成功转存至 UC 个人盘并生成专属分佣链接: ${detail.shareUrl}`);
             break;
           }
         }
@@ -153,7 +161,7 @@ export async function runHarvest2026AndShows() {
   console.log('\n--- 🎬 第二部分：批量转存热门院线与电视剧至 UC 7TB 个人盘 ---');
   for (const item of HOT_MOVIES_AND_SERIES) {
     console.log(`\n👉 正在检查: 《${item.title}》(${item.year}) - [${item.category}]...`);
-    const res = await pool.query('SELECT id, title, share_link_uc, is_finished, current_episode FROM resources WHERE title ILIKE $1 LIMIT 1', [`%${item.title}%`]);
+    const res = await pool.query('SELECT id, title, share_link_uc, is_finished, current_episode FROM resources_with_drives WHERE title ILIKE $1 LIMIT 1', [`%${item.title}%`]);
     
     let mId = res.rows[0]?.id;
     if (!mId) {
@@ -162,8 +170,8 @@ export async function runHarvest2026AndShows() {
       const iRes = await pool.query(`
         INSERT INTO resources (
           title, original_title, category, tags, year, score, actors, intro, country,
-          poster_url, stills, is_finished, current_episode, total_episodes, drive_type, views, saves
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+          poster_url, stills, is_finished, current_episode, total_episodes, views, saves
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
         RETURNING id;
       `, [
         item.title,
@@ -180,7 +188,6 @@ export async function runHarvest2026AndShows() {
         item.is_finished ?? true,
         item.episodes || 1,
         item.episodes || 1,
-        'UC网盘',
         300,
         120
       ]);
@@ -195,17 +202,25 @@ export async function runHarvest2026AndShows() {
     );
 
     // 如果还没有 UC 转存链接，立刻搜源转存
-    const curUc = (await pool.query('SELECT share_link_uc FROM resources WHERE id = $1', [mId])).rows[0]?.share_link_uc;
+    const curUc = (await pool.query('SELECT share_link_uc FROM resources_with_drives WHERE id = $1', [mId])).rows[0]?.share_link_uc;
     if (!curUc) {
       console.log(`  🔍 正在搜源并转存《${item.title}》到 UC 个人盘...`);
       const shares = await searchPublicShares(item.title);
       for (const s of shares.slice(0, 5)) {
         const inspect = await inspectAndFilterUcShare(s.pwd_id);
         if (inspect.pass) {
-          const myUcLink = await saveAndShareUc(item.title, item.year, item.category, s.pwd_id, inspect.stoken, inspect.list);
-          if (myUcLink) {
-            await pool.query('UPDATE resources SET share_link_uc = $1 WHERE id = $2', [myUcLink, mId]);
-            console.log(`  🎉《${item.title}》转存成功，绑定 UC 佣金链接: ${myUcLink}`);
+          const detail = await saveAndShareUcDetail(item.title, item.year, item.category, s.pwd_id, inspect.stoken, inspect.list);
+          if (detail?.shareUrl) {
+            await upsertResourceDrive(pool, {
+              resourceId: mId,
+              provider: 'uc',
+              shareUrl: detail.shareUrl,
+              pwdId: detail.pwdId || extractPwdIdFromUrl(detail.shareUrl),
+              fid: detail.fid || null,
+              shareId: detail.shareId || null,
+              sourcePwdId: s.pwd_id || null
+            });
+            console.log(`  🎉《${item.title}》转存成功，绑定 UC 佣金链接: ${detail.shareUrl}`);
             break;
           }
         }

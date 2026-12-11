@@ -64,33 +64,48 @@ async function telegramRequest(token, method, payload = null) {
   const isPost = payload !== null;
   const body = isPost ? JSON.stringify(payload) : undefined;
   const proxyUrl = getTelegramProxyUrl();
-
-  if (!proxyUrl) {
-    try {
-      const res = await fetch(url, {
-        method: isPost ? 'POST' : 'GET',
-        headers: isPost ? { 'Content-Type': 'application/json' } : undefined,
-        body,
-        signal: AbortSignal.timeout(8000)
-      });
-      return await res.json();
-    } catch {
-      // fall through to direct curl
-    }
-  }
-
   const isWin = process.platform === 'win32';
   const cmd = isWin ? 'curl.exe' : 'curl';
-  const args = ['-s', '-m', '12'];
-  if (isWin) args.push('--ssl-no-revoke');
-  if (proxyUrl) args.push('-x', proxyUrl);
-  if (isPost) {
-    args.push('-X', 'POST', '-H', 'Content-Type: application/json; charset=utf-8', '--data-binary', '@-');
-  }
-  args.push(url);
 
-  const out = execFileSync(cmd, args, { input: body, encoding: 'utf8', timeout: 15000 });
-  return JSON.parse(out);
+  for (let attempt = 0; attempt <= 2; attempt++) {
+    let data = null;
+
+    if (!proxyUrl) {
+      try {
+        const res = await fetch(url, {
+          method: isPost ? 'POST' : 'GET',
+          headers: isPost ? { 'Content-Type': 'application/json' } : undefined,
+          body,
+          signal: AbortSignal.timeout(8000)
+        });
+        data = await res.json();
+      } catch {
+        // fall through to direct curl
+      }
+    }
+
+    if (!data) {
+      const args = ['-s', '-m', '12'];
+      if (isWin) args.push('--ssl-no-revoke');
+      if (proxyUrl) args.push('-x', proxyUrl);
+      if (isPost) {
+        args.push('-X', 'POST', '-H', 'Content-Type: application/json; charset=utf-8', '--data-binary', '@-');
+      }
+      args.push(url);
+
+      const out = execFileSync(cmd, args, { input: body, encoding: 'utf8', timeout: 15000 });
+      data = JSON.parse(out);
+    }
+
+    if (!data.ok && data.error_code === 429 && data.parameters?.retry_after && attempt < 2) {
+      const waitMs = (Number(data.parameters.retry_after) + 1) * 1000;
+      console.warn(`⏳ Telegram 触发限流 (429)，等待 ${Math.ceil(waitMs / 1000)} 秒后重试...`);
+      await new Promise(r => setTimeout(r, waitMs));
+      continue;
+    }
+
+    return data;
+  }
 }
 
 /**

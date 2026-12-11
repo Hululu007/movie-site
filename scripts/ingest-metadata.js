@@ -37,7 +37,7 @@ export async function runMetadataIngestion({ doubanLimit = 40, tmdbPages = 2 } =
 
   // 统计待补资源的数量（第二阶段待处理目标）
   const pendingRes = await pool.query(
-    'SELECT count(*) FROM resources WHERE (share_link IS NULL AND share_link_uc IS NULL)'
+    'SELECT count(*) FROM resources_with_drives WHERE (share_link IS NULL AND share_link_uc IS NULL)'
   );
   const pendingCount = parseInt(pendingRes.rows[0]?.count || '0');
 

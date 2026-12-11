@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
-import { getTransferSettings } from '../src/lib/db.js';
+import { getDbPool, closeDbPool, getTransferSettings } from '../src/lib/db.js';
 import { sendDingTalkExpiredAlert, sendDingTalkCapacityAlert } from './dingtalk-service.js';
 import { checkYunpan1CookieHealth } from './yunpan1-publisher.js';
 
@@ -211,20 +211,57 @@ export async function checkDriveCookies() {
     }
   }
 
+  // 4. 持久化最新凭证健康快照（脱敏摘要，供看板实时展示）
+  try {
+    const pool = getDbPool();
+    const healthSnapshot = {
+      checked_at: new Date().toISOString(),
+      quark: {
+        ok: report.quark.ok,
+        isAuthExpired: report.quark.isAuthExpired,
+        freeGB: report.quark.freeGB,
+        totalGB: report.quark.totalGB,
+        message: report.quark.message
+      },
+      uc: {
+        ok: report.uc.ok,
+        isAuthExpired: report.uc.isAuthExpired,
+        freeGB: report.uc.freeGB,
+        totalGB: report.uc.totalGB,
+        message: report.uc.message
+      },
+      yunpan1: {
+        configured: Boolean(report.yunpan1?.configured),
+        ok: Boolean(report.yunpan1?.ok),
+        reason: report.yunpan1?.reason || ''
+      }
+    };
+    await pool.query(
+      `INSERT INTO public.system_settings (key, value, updated_at)
+       VALUES ('cookie_health_status', $1::jsonb, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      [JSON.stringify(healthSnapshot)]
+    );
+  } catch (snapErr) {
+    console.warn('⚠️ 写入 Cookie 健康快照失败:', snapErr.message);
+  }
+
   return report;
 }
 
 if (process.argv[1]?.endsWith('cookie-monitor.js')) {
-  checkDriveCookies().then(rep => {
+  checkDriveCookies().then(async rep => {
     console.log('\n--- 📋 网盘 Cookie 健康巡检报告 ---');
     console.log(`巡检时间: ${rep.timestamp}`);
     console.log(`夸克网盘: ${rep.quark.ok ? '🟢' : '❌'} ${rep.quark.message}`);
     console.log(`UC 网盘:  ${rep.uc.ok ? '🟢' : '❌'} ${rep.uc.message}`);
     console.log(`真实失效: ${rep.isAuthExpired ? '🚨 是' : '🟢 否'}`);
     console.log('------------------------------------\n');
+    await closeDbPool().catch(() => {});
     process.exit(0);
-  }).catch(e => {
+  }).catch(async e => {
     console.error(e);
+    await closeDbPool().catch(() => {});
     process.exit(1);
   });
 }

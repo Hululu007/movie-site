@@ -29,8 +29,8 @@ export async function enrichTmdbMetadata({ batchLimit = 50 } = {}) {
 
   // 1. 扫描库中待补全元数据的条目 (智能轮转，未探测者优先，避免死循环阻塞队头)
   const pendingRes = await pool.query(`
-    SELECT id, title, category, year, score
-    FROM resources
+    SELECT id, title, category, year, score, online_play_url, share_link_uc, current_episode
+    FROM resources_with_drives
     WHERE has_metadata IS NOT TRUE OR poster_url IS NULL OR poster_url = ''
     ORDER BY
       CASE WHEN last_harvest_at IS NULL THEN 0 ELSE 1 END ASC,

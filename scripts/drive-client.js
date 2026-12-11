@@ -783,3 +783,208 @@ export async function countDriveVideosDetailed(driveType, pwdId) {
     return { ok: false, count: 0, error: err.message };
   }
 }
+
+/**
+ * 统一网盘分享链接单条探活（公共上层能力，支持夸克与 UC）
+ * 严格区分确认失效（invalid，如 410xx 或空目录）与瞬态请求/风控异常（error，如 429/5xx/401）
+ */
+export async function probeDriveShareLink(driveType, shareUrl) {
+  getDriveConfig(driveType);
+  const pwdId = extractPwdIdFromUrl(shareUrl);
+  if (!pwdId) {
+    return { status: 'invalid', code: null, reason: '链接格式错误(无法提取pwd_id)', pwdId: null, fileCount: 0 };
+  }
+
+  try {
+    const tokenRes = await driveFetch(driveType, '/share/sharepage/token', {
+      method: 'POST',
+      withCookie: driveType === 'quark',
+      body: JSON.stringify({ pwd_id: pwdId, passcode: '' })
+    });
+    let tData = null;
+    try {
+      tData = await tokenRes.json();
+    } catch {}
+
+    if (
+      tokenRes.status === 429 ||
+      tokenRes.status >= 500 ||
+      !tData ||
+      tData.code === 401 ||
+      tData.code === 40101 ||
+      tData.code === 403
+    ) {
+      return {
+        status: 'error',
+        code: tData?.code ?? tokenRes.status,
+        reason: tData?.message || `HTTP ${tokenRes.status}`,
+        pwdId,
+        fileCount: 0
+      };
+    }
+
+    if (tData.code >= 41000 && tData.code < 42000) {
+      return {
+        status: 'invalid',
+        code: tData.code,
+        reason: tData.message || '分享链接已失效',
+        pwdId,
+        fileCount: 0
+      };
+    }
+
+    const stoken = tData.data?.stoken;
+    if (tData.code !== 0 || !stoken) {
+      return {
+        status: 'error',
+        code: tData.code ?? tokenRes.status,
+        reason: tData.message || '未获取到stoken',
+        pwdId,
+        fileCount: 0
+      };
+    }
+
+    const detailRes = await driveFetch(
+      driveType,
+      `/share/sharepage/detail?pwd_id=${pwdId}&stoken=${encodeURIComponent(stoken)}&pdir_fid=0&force=0&_page=1&_size=50`,
+      { withCookie: driveType === 'quark' }
+    );
+    let dData = null;
+    try {
+      dData = await detailRes.json();
+    } catch {}
+
+    if (
+      detailRes.status === 429 ||
+      detailRes.status >= 500 ||
+      !dData ||
+      dData.code === 401 ||
+      dData.code === 40101 ||
+      dData.code === 403
+    ) {
+      return {
+        status: 'error',
+        code: dData?.code ?? detailRes.status,
+        reason: dData?.message || `HTTP ${detailRes.status}`,
+        pwdId,
+        fileCount: 0
+      };
+    }
+
+    if (dData.code >= 41000 && dData.code < 42000) {
+      return {
+        status: 'invalid',
+        code: dData.code,
+        reason: dData.message || '分享内容已失效',
+        pwdId,
+        fileCount: 0
+      };
+    }
+
+    if (dData.code !== 0) {
+      return {
+        status: 'error',
+        code: dData.code ?? detailRes.status,
+        reason: dData.message || `HTTP ${detailRes.status}`,
+        pwdId,
+        fileCount: 0
+      };
+    }
+
+    const list = dData.data?.list || [];
+    if (list.length === 0) {
+      return {
+        status: 'invalid',
+        code: 0,
+        reason: '分享目录为空(源文件已删或被屏蔽)',
+        pwdId,
+        fileCount: 0
+      };
+    }
+
+    return {
+      status: 'valid',
+      code: 0,
+      reason: 'ok',
+      pwdId,
+      fileCount: list.length
+    };
+  } catch (err) {
+    return {
+      status: 'error',
+      code: null,
+      reason: err.message,
+      pwdId,
+      fileCount: 0
+    };
+  }
+}
+
+/**
+ * 批量并发探活网盘分享链接，分离有效、确认失效与请求异常清单
+ */
+export async function probeDriveShareLinksBatch(
+  driveType,
+  items,
+  { concurrency = 4, delayMs = 120, onProgress = null } = {}
+) {
+  const cfg = getDriveConfig(driveType);
+  const list = Array.isArray(items) ? items : [];
+  const total = list.length;
+  const validList = [];
+  const invalidList = [];
+  const errorList = [];
+
+  if (total === 0) {
+    return { provider: driveType, label: cfg.label, total: 0, validList, invalidList, errorList, durationSec: '0.0' };
+  }
+
+  let nextIndex = 0;
+  let completed = 0;
+  const startTime = Date.now();
+  const workerCount = Math.max(1, Math.min(concurrency, total));
+
+  async function worker() {
+    while (nextIndex < total) {
+      const item = list[nextIndex++];
+      const probe = await probeDriveShareLink(driveType, item.share_url);
+      if (probe.status === 'valid') {
+        validList.push({ ...item, pwdId: probe.pwdId, fileCount: probe.fileCount });
+      } else if (probe.status === 'invalid') {
+        invalidList.push({ ...item, pwdId: probe.pwdId, code: probe.code, reason: probe.reason });
+      } else {
+        errorList.push({ ...item, pwdId: probe.pwdId, code: probe.code, reason: probe.reason });
+      }
+
+      completed++;
+      if (typeof onProgress === 'function') {
+        onProgress({
+          completed,
+          total,
+          validCount: validList.length,
+          invalidCount: invalidList.length,
+          errorCount: errorList.length,
+          item,
+          probe
+        });
+      }
+
+      if (delayMs > 0 && nextIndex < total) {
+        await new Promise(r => setTimeout(r, delayMs));
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  const durationSec = ((Date.now() - startTime) / 1000).toFixed(1);
+
+  return {
+    provider: driveType,
+    label: cfg.label,
+    total,
+    validList,
+    invalidList,
+    errorList,
+    durationSec
+  };
+}

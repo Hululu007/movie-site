@@ -1,19 +1,11 @@
-import pg from 'pg';
 import { exec } from 'child_process';
 import util from 'util';
+import { getDbPool } from '../src/lib/db.js';
 const execPromise = util.promisify(exec);
-const { Pool } = pg;
 
 const TMDB_API_KEY = 'fc3786eb5ea9d4b8c8b09cc89df373b4';
 
-const pool = new Pool({
-  host: 'aws-0-ap-south-1.pooler.supabase.com',
-  port: 5432,
-  database: 'postgres',
-  user: 'postgres.oncktqesgpjsilngtcok',
-  password: '1314521qaz+1s+supabase',
-  ssl: { rejectUnauthorized: false },
-});
+const pool = getDbPool();
 
 async function fetchJsonAsync(url) {
   try {

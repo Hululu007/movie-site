@@ -1,6 +1,7 @@
 import { execSync } from 'child_process';
-import { getDbPool } from '../src/lib/db.js';
-import { searchPublicShares, inspectAndFilterUcShare, saveAndShareUc } from './auto-harvester.js';
+import { getDbPool, upsertResourceDrive } from '../src/lib/db.js';
+import { searchPublicShares, inspectAndFilterUcShare, saveAndShareUcDetail } from './auto-harvester.js';
+import { extractPwdIdFromUrl } from './drive-client.js';
 import { searchCmsStream } from './online-play-monitor.js';
 
 const TMDB_API_KEY = process.env.TMDB_API_KEY || 'fc3786eb5ea9d4b8c8b09cc89df373b4';
@@ -174,7 +175,7 @@ export async function addHotDramas() {
     const cleanTitle = d.title.replace(/\s+/g, '');
     const altTitle = d.title.startsWith('七') ? d.title.slice(1) : ('七' + d.title);
     const exist = await pool.query(
-      'SELECT id, share_link_uc, online_play_url FROM resources WHERE title = $1 OR title = $2 OR REPLACE(title, \' \', \'\') = $3 LIMIT 1',
+      'SELECT id, share_link_uc, online_play_url FROM resources_with_drives WHERE title = $1 OR title = $2 OR REPLACE(title, \' \', \'\') = $3 LIMIT 1',
       [d.title, altTitle, cleanTitle]
     );
     let resourceId = exist.rows[0]?.id;
@@ -183,8 +184,8 @@ export async function addHotDramas() {
       const insertSql = `
         INSERT INTO resources (
           title, original_title, category, tags, year, score, actors, intro, country,
-          poster_url, stills, is_finished, current_episode, total_episodes, drive_type, views, saves
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+          poster_url, stills, is_finished, current_episode, total_episodes, views, saves
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
         RETURNING id;
       `;
       const values = [
@@ -202,7 +203,6 @@ export async function addHotDramas() {
         d.is_finished,
         d.current_episode,
         d.total_episodes,
-        'UC网盘',
         Math.floor(Math.random() * 600) + 200,
         Math.floor(Math.random() * 300) + 80
       ];
@@ -224,7 +224,7 @@ export async function addHotDramas() {
     }
 
     // 3. 探活免广告在线播放切片
-    const currentRec = (await pool.query('SELECT online_play_url, share_link_uc FROM resources WHERE id = $1', [resourceId])).rows[0];
+    const currentRec = (await pool.query('SELECT online_play_url, share_link_uc FROM resources_with_drives WHERE id = $1', [resourceId])).rows[0];
     if (!currentRec.online_play_url) {
       console.log(`  📺 正在检索《${d.title}》免广告 M3U8 在线切片源...`);
       try {
@@ -252,10 +252,18 @@ export async function addHotDramas() {
       for (const s of shares.slice(0, 5)) {
         const inspect = await inspectAndFilterUcShare(s.pwd_id);
         if (inspect.pass) {
-          const myUcLink = await saveAndShareUc(d.title, d.year, '电视剧', s.pwd_id, inspect.stoken, inspect.list);
-          if (myUcLink) {
-            await pool.query('UPDATE resources SET share_link_uc = $1, drive_type = \'夸克+UC双网盘\' WHERE id = $2', [myUcLink, resourceId]);
-            console.log(`  🎉《${d.title}》秒存成功！生成专属分佣链接: ${myUcLink}`);
+          const detail = await saveAndShareUcDetail(d.title, d.year, '电视剧', s.pwd_id, inspect.stoken, inspect.list);
+          if (detail?.shareUrl) {
+            await upsertResourceDrive(pool, {
+              resourceId,
+              provider: 'uc',
+              shareUrl: detail.shareUrl,
+              pwdId: detail.pwdId || extractPwdIdFromUrl(detail.shareUrl),
+              fid: detail.fid || null,
+              shareId: detail.shareId || null,
+              sourcePwdId: s.pwd_id || null
+            });
+            console.log(`  🎉《${d.title}》秒存成功！生成专属分佣链接: ${detail.shareUrl}`);
             break;
           }
         } else {

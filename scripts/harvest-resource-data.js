@@ -59,8 +59,8 @@ async function harvestDriveForMovie(pool, movie, driveType, { isEnabled, isCapac
           sourcePwdId: s.pwd_id || null
         });
         await pool.query(
-          `UPDATE resources SET drive_type = COALESCE(drive_type, $1), status = 'published', last_harvest_at = NOW() WHERE id = $2`,
-          [driveType, movie.id]
+          `UPDATE resources SET status = 'published', last_harvest_at = NOW() WHERE id = $1`,
+          [movie.id]
         );
         console.log(`  ✓ 成功挂载 ${cfg.label} 专属链接: ${detail.shareUrl}`);
         return true;

@@ -6,9 +6,9 @@
 var rule = {
     title: '星光',
     host: 'https://oncktqesgpjsilngtcok.supabase.co',
-    url: '/rest/v1/resources?select=id,title,category,poster_url,year,score,share_link,share_link_uc&has_metadata=eq.true&category=eq.fyclass&order=year.desc,score.desc,created_at.desc&limit=20&offset=fypage',
-    searchUrl: '/rest/v1/resources?select=id,title,category,poster_url,year,score,share_link,share_link_uc&has_metadata=eq.true&or=(title.ilike.*fyfilter*,actors.ilike.*fyfilter*)&order=year.desc,score.desc,created_at.desc&limit=20',
-    detailUrl: '/rest/v1/resources?select=*&id=eq.fyid',
+    url: '/rest/v1/resources_with_drives?select=id,title,category,poster_url,year,score,share_link,share_link_uc&has_metadata=eq.true&category=eq.fyclass&order=year.desc,score.desc,created_at.desc&limit=20&offset=fypage',
+    searchUrl: '/rest/v1/resources_with_drives?select=id,title,category,poster_url,year,score,share_link,share_link_uc&has_metadata=eq.true&or=(title.ilike.*fyfilter*,actors.ilike.*fyfilter*)&order=year.desc,score.desc,created_at.desc&limit=20',
+    detailUrl: '/rest/v1/resources_with_drives?select=*&id=eq.fyid',
     searchable: 2,
     quickSearch: 1,
     filterable: 0,

@@ -1,20 +1,13 @@
 import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
-import pg from 'pg';
-const { Pool } = pg;
+import { getDbPool, upsertResourceDrive } from '../src/lib/db.js';
+import { extractPwdIdFromUrl } from './drive-client.js';
 
 const TMDB_API_KEY = process.env.TMDB_API_KEY || 'fc3786eb5ea9d4b8c8b09cc89df373b4';
 
 // 数据库连接池
-const pool = new Pool({
-  host: process.env.SUPABASE_DB_HOST || 'aws-0-ap-south-1.pooler.supabase.com',
-  port: parseInt(process.env.SUPABASE_DB_PORT || '5432'),
-  database: process.env.SUPABASE_DB_NAME || 'postgres',
-  user: process.env.SUPABASE_DB_USER || 'postgres.oncktqesgpjsilngtcok',
-  password: process.env.SUPABASE_DB_PASSWORD || '1314521qaz+1s+supabase',
-  ssl: { rejectUnauthorized: false },
-});
+const pool = getDbPool();
 
 // curl.exe 抓取
 function fetchJson(url) {
@@ -80,8 +73,8 @@ async function importSingleMovie(client, { query, shareLink, customCategory = nu
 
   const insertSql = `
     INSERT INTO resources (
-      title, original_title, poster_url, category, tags, year, score, actors, intro, drive_type, share_link
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      title, original_title, poster_url, category, tags, year, score, actors, intro
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
     RETURNING id;
   `;
 
@@ -94,12 +87,18 @@ async function importSingleMovie(client, { query, shareLink, customCategory = nu
     year,
     score,
     actors,
-    intro,
-    driveType,
-    shareLink
+    intro
   ];
 
-  await client.query(insertSql, values);
+  const insRes = await client.query(insertSql, values);
+  if (shareLink) {
+    await upsertResourceDrive(client, {
+      resourceId: insRes.rows[0].id,
+      provider: driveType,
+      shareUrl: shareLink,
+      pwdId: extractPwdIdFromUrl(shareLink)
+    });
+  }
   console.log(`  ✅ [已入库] 《${title}》 (${year || '未知'}) [${category}] ★${score}`);
   return true;
 }

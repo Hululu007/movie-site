@@ -372,3 +372,56 @@ export async function sendDingTalkYunpan1ExpiredAlert({
     return null;
   }
 }
+
+/**
+ * 5. 发送网盘死链巡检清理通知
+ */
+export async function sendDingTalkDriveDeadLinksAlert({
+  totalChecked = 0,
+  totalInvalid = 0,
+  totalError = 0,
+  totalFixed = 0,
+  fix = false,
+  invalidItems = []
+} = {}) {
+  const finalUrl = getSignedUrl();
+  const now = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
+  const previewLines = invalidItems
+    .slice(0, 15)
+    .map((it, idx) => `${idx + 1}. **《${it.title}》** [${it.label || it.provider}] - ${it.reason}`)
+    .join('\n');
+  const overflowNote = invalidItems.length > 15 ? `\n> *其余 ${invalidItems.length - 15} 条请查看执行日志*` : '';
+
+  const text = `
+## <font color="#E65100">🧹【网盘分享链接探活 · 死链巡检报告】</font>
+---
+**📅 巡检时间**: ${now}  
+**🔍 巡检总数**: **${totalChecked}** 条 | **❌ 确认失效**: **${totalInvalid}** 条 | **⚠️ 请求异常(保留)**: **${totalError}** 条  
+**🛠️ 处理动作**: ${fix ? `已自动下架 **${totalFixed}** 条确认失效网盘记录` : '仅巡检报告（未自动下架）'}
+
+---
+### 📋 **确认失效明细（前 15 条）**:
+${previewLines || '> *无*'}
+${overflowNote}
+`;
+
+  const payload = {
+    msgtype: 'markdown',
+    markdown: {
+      title: `🧹 网盘死链巡检: 确认失效 ${totalInvalid} 条`,
+      text: text.trim()
+    }
+  };
+
+  try {
+    const res = await fetch(finalUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return await res.json();
+  } catch (err) {
+    console.error('发送网盘死链巡检告警失败:', err.message);
+    return null;
+  }
+}

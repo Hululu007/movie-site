@@ -87,6 +87,27 @@ export async function runAutomationPipeline() {
     console.warn('⚠️ 在线播放巡检异常（不阻断主流程）:', err.message);
   }
 
+  // 6.5 网盘分享链接定时探活与死链自动下架（夸克仅在凭证健康直连可用时探活）
+  console.log('\n[步骤 6.5/8] 执行网盘分享链接有效性探活与死链清理...');
+  try {
+    const { checkDriveLinks } = await import('./check-drive-links.js');
+    const healthyProviders = ['uc'];
+    if (cookieReport.quark?.ok && !cookieReport.quark?.isAuthExpired) {
+      healthyProviders.unshift('quark');
+    } else {
+      console.log('ℹ️ [网盘链接探活] 夸克节点本轮处于网络受限或凭证异常状态，跳过夸克链接探活，仅巡检 UC');
+    }
+    await checkDriveLinks({
+      providers: healthyProviders,
+      fix: true,
+      concurrency: 4,
+      notify: true,
+      closePool: false
+    });
+  } catch (driveCheckErr) {
+    console.warn('⚠️ 网盘分享链接探活异常（不阻断主流程）:', driveCheckErr.message);
+  }
+
   // 7. Telegram 影迷群准点推送（每次随机发送 2~3 条）+ 公开盘搜频道自动铺量（每次最多 15 条去重）
   console.log('\n[步骤 7/8] 启动 Telegram 群广播与公开频道铺量...');
   try {

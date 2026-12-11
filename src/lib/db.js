@@ -1,17 +1,56 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 const { Pool } = pg;
+
+let localEnvLoaded = false;
+
+function loadLocalEnv() {
+  if (localEnvLoaded) return;
+  localEnvLoaded = true;
+  try {
+    const envPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.env');
+    if (!fs.existsSync(envPath)) return;
+    const raw = fs.readFileSync(envPath, 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      let val = trimmed.slice(eqIdx + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"') && val.length >= 2) ||
+        (val.startsWith("'") && val.endsWith("'") && val.length >= 2)
+      ) {
+        val = val.slice(1, -1);
+      }
+      if (!process.env[key]) {
+        process.env[key] = val;
+      }
+    }
+  } catch (err) {
+    console.warn('⚠️ 加载本地 .env 失败:', err.message);
+  }
+}
 
 // 数据库连接池（直连 Supabase 事务/会话池）
 let pool;
 
 export function getDbPool() {
+  loadLocalEnv();
   if (!pool || pool.ended) {
+    const password = process.env.SUPABASE_DB_PASSWORD;
+    if (!password) {
+      throw new Error('缺少环境变量 SUPABASE_DB_PASSWORD，请在本地 .env 或部署平台环境变量中配置');
+    }
     pool = new Pool({
       host: process.env.SUPABASE_DB_HOST || 'aws-0-ap-south-1.pooler.supabase.com',
       port: parseInt(process.env.SUPABASE_DB_PORT || '5432'),
       database: process.env.SUPABASE_DB_NAME || 'postgres',
       user: process.env.SUPABASE_DB_USER || 'postgres.oncktqesgpjsilngtcok',
-      password: process.env.SUPABASE_DB_PASSWORD || '1314521qaz+1s+supabase',
+      password,
       ssl: { rejectUnauthorized: false },
       max: 5,
       idleTimeoutMillis: 30000,

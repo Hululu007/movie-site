@@ -75,7 +75,7 @@ async function selectBestMovie(keyword) {
   const postedIds = history.map(h => h.id).filter(Boolean);
 
   let query = `
-    SELECT * FROM resources 
+    SELECT * FROM resources_with_drives 
     WHERE (share_link IS NOT NULL OR share_link_uc IS NOT NULL)
       AND has_metadata = true
       AND poster_url IS NOT NULL
@@ -96,7 +96,7 @@ async function selectBestMovie(keyword) {
 
   // 若全部都发过，则循环发评分最高的热门
   const fallbackRes = await pool.query(`
-    SELECT * FROM resources 
+    SELECT * FROM resources_with_drives 
     WHERE (share_link IS NOT NULL OR share_link_uc IS NOT NULL)
       AND has_metadata = true
       AND poster_url IS NOT NULL
